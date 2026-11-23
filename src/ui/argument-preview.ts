@@ -238,17 +238,18 @@ function loadMermaid() {
         theme: "base",
         // Wider labels keep each claim to a few lines, so the chart stays legible at Fit.
         flowchart: { wrappingWidth: 300, nodeSpacing: 36, rankSpacing: 40, padding: 14, curve: "rounded" },
+        // Mermaid needs literal colours: these mirror the --sunken, --surface-2, --surface, --ink, --line-strong and --edge tokens in styles.css.
         themeVariables: {
-          background: "#0b120f",
-          primaryColor: "#1a2621",
-          primaryTextColor: "#ebe5d5",
+          background: "#070709",
+          primaryColor: "#17171b",
+          primaryTextColor: "#f0eff4",
           darkMode: true,
-          textColor: "#ebe5d5",
-          primaryBorderColor: "#3c4f46",
-          lineColor: "#6f8279",
-          secondaryColor: "#141e1a",
-          tertiaryColor: "#141e1a",
-          fontFamily: '"Schibsted Grotesk Variable", "Segoe UI", system-ui, sans-serif',
+          textColor: "#f0eff4",
+          primaryBorderColor: "#45454f",
+          lineColor: "#6e6d7a",
+          secondaryColor: "#0f0f12",
+          tertiaryColor: "#0f0f12",
+          fontFamily: '"Atkinson Hyperlegible Next Variable", "Segoe UI", system-ui, sans-serif',
           fontSize: "15px",
         },
       });

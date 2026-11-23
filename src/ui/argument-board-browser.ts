@@ -110,7 +110,7 @@ function render(appRoot: HTMLDivElement, session: ArgumentBoardSession) {
 function renderWorkspaceHeader(canUndo: boolean, canRedo: boolean, label: WritingLabel | undefined): string {
   return `
     <header class="workspace-header" aria-label="Workspace commands">
-      <div class="workspace-brand"><svg class="brand-mark" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 7v11.5M7 12.5h11M7 18.5h11" fill="none" stroke="#3c4f46" stroke-width="1.5" stroke-linecap="round"/><circle cx="7" cy="5.5" r="3" fill="#d8b15e"/><circle cx="7" cy="12.5" r="2.1" fill="#0e1613" stroke="#d8b15e" stroke-width="1.3"/><circle cx="7" cy="18.5" r="2.1" fill="#0e1613" stroke="#d8b15e" stroke-width="1.3"/></svg><span>Argument Maker</span></div>
+      <div class="workspace-brand"><svg class="brand-mark" aria-hidden="true" viewBox="4 4 56 56"><path class="brand-strut" d="M32 16 14 47h36z"/><circle class="brand-reason" cx="14" cy="47" r="7"/><circle class="brand-reason" cx="50" cy="47" r="7"/><circle class="brand-claim" cx="32" cy="16" r="9.5"/></svg><span>Argument Maker</span></div>
       <div class="workspace-actions">
         <details class="writing-menu" data-disclosure="writing-menu">
           <summary id="writing-menu-toggle">Export writing</summary>

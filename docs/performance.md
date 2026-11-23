@@ -202,7 +202,7 @@ Initial load did not change: 158 KB gzip and the same first contentful paint.
   noise-level result and empties `innerText` of off-screen cards, so it was
   removed.
 - Dropping `text-rendering: optimizeLegibility` saved 5–15% of a stage switch,
-  but only by skipping kerning on Caslon text.
+  but only by skipping kerning on the serif prose.
 - Mermaid deep-copies its configuration for every shape it draws, which sets
   the floor for a fresh render.
 
