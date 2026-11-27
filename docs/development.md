@@ -4,8 +4,8 @@
 
 - **Bun** is the package manager, script runner, and unit test runner.
 - **Vite** is the development server and production bundler.
-- **Node.js 24.x** runs the Playwright scenarios. `.nvmrc` selects it for version
-  managers, and `package.json` pins `engines.node` so Vercel deploys with Node.js 24.
+- **Node.js 26.x** runs the Playwright scenarios. `.nvmrc` selects it for version
+  managers, and `package.json` pins `engines.node` so Vercel deploys with Node.js 26.
 - **Biome** lints TypeScript, JSON, and CSS, and formats TypeScript and JSON.
 
 ```bash
@@ -27,7 +27,7 @@ bun run lint            # Biome lint and format check
 bun run format          # Apply Biome formatting and safe fixes
 bun run typecheck       # Application and test TypeScript
 bun run test:unit       # Board logic and DOM-free UI state, no browser required
-bun run test:browser    # Every browser scenario; requires Node.js 24 and Playwright Chromium
+bun run test:browser    # Every browser scenario; requires Node.js 26 and Playwright Chromium
 bun run test:scenario fact-picker writing-review   # Named scenarios only
 bun test                # Both suites
 bun run build           # Production bundle in dist/

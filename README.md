@@ -23,5 +23,5 @@ bun run dev
 
 ```bash
 bun run lint && bun run typecheck && bun run test:unit   # fast checks
-bun run test:browser                                # Chromium workflows (Node.js 24)
+bun run test:browser                                # Chromium workflows (Node.js 26)
 ```
