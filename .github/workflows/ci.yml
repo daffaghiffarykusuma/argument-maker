@@ -14,11 +14,11 @@ jobs:
     name: Lint, typecheck, unit tests and build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
-      - uses: actions/setup-node@v4
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - run: bun install --frozen-lockfile
@@ -31,11 +31,11 @@ jobs:
     name: Browser workflows
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
-      - uses: actions/setup-node@v4
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - run: bun install --frozen-lockfile
@@ -43,7 +43,7 @@ jobs:
       - run: bun run test:browser
       - name: Upload browser review artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: browser-output
           path: output/
