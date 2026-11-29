@@ -120,4 +120,19 @@ describe("Argument Board session", () => {
     session.redo();
     expect(session.snapshot().board.title).toBe("Imported board");
   });
+
+  test("writing exports and the copied diagram follow the current board", () => {
+    const session = createArgumentBoardSession();
+    session.dispatch({ type: "update-title", title: "Capacity case" });
+    session.dispatch({ type: "update-scqa", field: "answer", text: "Expand capacity." });
+
+    const markdown = session.exportWriting("markdown", { draft: true });
+    expect(markdown.contents).toStartWith("# Capacity case\n\nDraft\n");
+    expect(session.exportWriting("text").contents).toContain("Expand capacity.");
+    expect(session.copyMermaid()).toContain('answer["Expand capacity."]');
+
+    session.undo();
+    expect(session.copyMermaid()).not.toContain("Expand capacity.");
+    expect(session.copyMermaid()).toContain('answer["Answer"]');
+  });
 });

@@ -49,7 +49,7 @@ runs the production smoke and accessibility checks against a fresh build.
 | Property-based | `src/board/board-properties.test.ts` | Rules that hold for any edit sequence: valid ids and references, lossless save and reopen, undo/redo against a history model, inert Mermaid labels |
 | Fuzz | `src/board/board-file-fuzz.test.ts` | Opening arbitrary, damaged or hand-written files and stored drafts never throws, and anything accepted renders and saves |
 | Compatibility | `src/board/saved-board-compat.test.ts` | Frozen boards in `src/board/fixtures/` still open and save losslessly, with exports pinned by snapshot |
-| Coverage | `bunfig.toml` | Unit coverage stays above 95% of lines and 90% of functions for loaded modules |
+| Coverage | `bunfig.toml` | Every module the unit tests load keeps at least 95% of lines and 90% of functions covered |
 | Config | `tests/config/` | `.nvmrc`, `engines`, CI and `vercel.json` agree |
 | Acceptance | `tests/browser/` | Author workflows in Chromium against the development server |
 | Production smoke | `tests/browser/production-smoke.ts` | The deployed bundle loads its chunks and fonts, makes no off-origin requests, downloads and restores a board |

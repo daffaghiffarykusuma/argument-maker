@@ -1,5 +1,5 @@
 [test]
-# `bun run test:coverage` fails below these. Bun counts only files the unit tests load,
+# `bun run test:coverage` fails when any one file falls below these. Bun counts only files the unit tests load,
 # so DOM-heavy src/ui modules are measured by the browser suite instead.
 coverageThreshold = { lines = 0.95, functions = 0.9 }
 coverageSkipTestFiles = true
