@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 2,
+  "appName": "Argument Maker",
+  "title": "Worked example: keyboard-friendly tabs",
+  "createdAt": "2026-11-29T11:42:58.202Z",
+  "updatedAt": "2026-11-29T11:42:58.202Z",
+  "gatheredFacts": [
+    {
+      "id": "fact-1",
+      "text": "The W3C tabs pattern describes Left and Right Arrow navigation for horizontal tabs.",
+      "evidenceLink": "https://www.w3.org/WAI/ARIA/apg/patterns/tabs/",
+      "dataType": "fact",
+      "touched": true,
+      "sourceTitle": "W3C WAI: Tabs pattern",
+      "sourceDate": "",
+      "quotation": ""
+    }
+  ],
+  "scqa": {
+    "situation": {
+      "id": "situation",
+      "text": "Our editor has three workflow tabs.",
+      "touched": true,
+      "factIds": []
+    },
+    "complication": {
+      "id": "complication",
+      "text": "People using a keyboard need a predictable way to move between them.",
+      "touched": true,
+      "factIds": ["fact-1"]
+    },
+    "question": {
+      "id": "question",
+      "text": "How should keyboard navigation work?",
+      "touched": true
+    },
+    "answer": {
+      "id": "answer",
+      "text": "Use the standard tab keyboard pattern and preserve focus during editing.",
+      "touched": true
+    }
+  },
+  "supportingArguments": [
+    {
+      "id": "argument-1",
+      "text": "Standard controls give keyboard users a familiar navigation pattern.",
+      "touched": true,
+      "factIds": ["fact-1"],
+      "mode": "evidence-backed",
+      "connection": "Arrow navigation lets users reach another workflow stage without stepping through every control.",
+      "assumptions": "Users may navigate the editor with a keyboard.",
+      "objection": "A pattern alone does not prove that the whole editor is usable.",
+      "weakensClaim": "Usability checks show that focus is lost or navigation remains confusing."
+    }
+  ]
+}

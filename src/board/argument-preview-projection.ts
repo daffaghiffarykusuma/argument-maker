@@ -201,9 +201,10 @@ function formatIncompleteReason(reason: FactIncompleteReason): string {
 
 function generateMermaid(chain: ArgumentPreviewChainItem[], argumentsView: ArgumentPreviewArgument[]): string {
   const lines = ["flowchart TD"];
+  const mermaidId = createMermaidIds();
 
   for (const item of chain) {
-    addMermaidNode(lines, item.id, item.text || item.label);
+    addMermaidNode(lines, mermaidId(item.id), item.text || item.label);
   }
 
   lines.push("  situation --> complication");
@@ -211,32 +212,51 @@ function generateMermaid(chain: ArgumentPreviewChainItem[], argumentsView: Argum
   lines.push("  question --> answer");
 
   for (const item of chain) {
-    addFactNodes(lines, item.id, item.facts);
+    addFactNodes(lines, mermaidId, item.id, item.facts);
   }
 
   for (const argument of argumentsView) {
-    addMermaidNode(lines, argument.id, argument.text || argument.label);
+    addMermaidNode(lines, mermaidId(argument.id), argument.text || argument.label);
     lines.push(`  answer --> ${mermaidId(argument.id)}`);
-    addFactNodes(lines, argument.id, argument.facts);
+    addFactNodes(lines, mermaidId, argument.id, argument.facts);
   }
 
   return lines.join("\n");
 }
 
-function addFactNodes(lines: string[], destinationId: string, facts: ArgumentPreviewFact[]) {
+function addFactNodes(lines: string[], mermaidId: (id: string) => string, destinationId: string, facts: ArgumentPreviewFact[]) {
   facts.forEach((fact, index) => {
-    const placementId = `${destinationId}-fact-${index + 1}-${fact.id}`;
+    const placementId = mermaidId(`${destinationId}-fact-${index + 1}-${fact.id}`);
     addMermaidNode(lines, placementId, fact.label);
-    lines.push(`  ${mermaidId(destinationId)} --> ${mermaidId(placementId)}`);
+    lines.push(`  ${mermaidId(destinationId)} --> ${placementId}`);
   });
 }
 
-function addMermaidNode(lines: string[], id: string, label: string) {
-  lines.push(`  ${mermaidId(id)}["${escapeMermaidLabel(label)}"]`);
+function addMermaidNode(lines: string[], nodeId: string, label: string) {
+  lines.push(`  ${nodeId}["${escapeMermaidLabel(label)}"]`);
 }
 
-function mermaidId(id: string): string {
-  return id.replace(/[^a-zA-Z0-9_]/g, "_");
+/** Mermaid keywords that end or restructure a flowchart when used as a node id. */
+const reservedMermaidIds = ["end", "graph", "flowchart", "subgraph", "direction", "style", "classDef", "class", "click", "linkStyle"];
+
+/**
+ * Gives each board id one Mermaid node id. Ids keep their readable shape, which the diagram styles match,
+ * but ids from a hand-written file can sanitize to the same text ("a-b" and "a_b"), so later ones get a suffix.
+ */
+function createMermaidIds(): (id: string) => string {
+  const nodeIds = new Map<string, string>();
+  const used = new Set(reservedMermaidIds);
+  return (id) => {
+    let nodeId = nodeIds.get(id);
+    if (nodeId === undefined) {
+      const base = id.replace(/[^a-zA-Z0-9_]/g, "_");
+      nodeId = base;
+      for (let suffix = 2; used.has(nodeId); suffix++) nodeId = `${base}_${suffix}`;
+      used.add(nodeId);
+      nodeIds.set(id, nodeId);
+    }
+    return nodeId;
+  };
 }
 
 function escapeMermaidLabel(label: string): string {

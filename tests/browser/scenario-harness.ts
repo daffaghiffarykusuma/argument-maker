@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,17 +14,30 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 /**
  * Starts one Vite server on a free port and one Chromium, runs each named
  * scenario against them in order, and always stops both. A failing or
- * hanging scenario is recorded and the rest still run.
+ * hanging scenario is recorded and the rest still run. `serve: "build"`
+ * serves the production bundle in dist/ with `vite preview` instead of the
+ * development server.
  */
 export async function runScenarios(
   scenarios: Array<{ name: string; load: () => Promise<Scenario> }>,
-  options: { scenarioTimeoutMs: number; onResult?: (result: ScenarioResult) => void },
+  options: { scenarioTimeoutMs: number; serve?: "dev" | "build"; onResult?: (result: ScenarioResult) => void },
 ): Promise<ScenarioResult[]> {
+  if (options.serve === "build" && !existsSync(join(root, "dist/index.html"))) {
+    throw new Error("No production build in dist/. Run `bun run build` first.");
+  }
   const port = await freePort();
   const appUrl = `http://127.0.0.1:${port}`;
   const server = spawn(
     process.execPath,
-    [join(root, "node_modules/vite/bin/vite.js"), "--host", "127.0.0.1", "--strictPort", "--port", String(port)],
+    [
+      join(root, "node_modules/vite/bin/vite.js"),
+      ...(options.serve === "build" ? ["preview"] : []),
+      "--host",
+      "127.0.0.1",
+      "--strictPort",
+      "--port",
+      String(port),
+    ],
     {
       cwd: root,
       stdio: ["ignore", "pipe", "pipe"],

@@ -27,15 +27,40 @@ bun run lint            # Biome lint and format check
 bun run format          # Apply Biome formatting and safe fixes
 bun run typecheck       # Application and test TypeScript
 bun run test:unit       # Board logic and DOM-free UI state, no browser required
+bun run test:coverage   # Unit tests with the coverage threshold from bunfig.toml
+bun run test:config     # Node, Bun and Vercel settings agree across files
 bun run test:browser    # Every browser scenario; requires Node.js 26 and Playwright Chromium
 bun run test:scenario fact-picker writing-review   # Named scenarios only
-bun test                # Both suites
+bun run test:smoke      # Build, then smoke and accessibility checks against dist/
+bun test                # Unit, config and browser suites
 bun run build           # Production bundle in dist/
 ```
 
-GitHub Actions runs lint, typecheck, unit tests, and the build on every push to
-`main` and every pull request, with the browser suite as a separate job that
-uploads `output/` when it fails.
+GitHub Actions runs lint, typecheck, unit tests with coverage, config tests,
+and the build on every push to `main` and every pull request. The browser suite
+runs as a separate job that uploads `output/` when it fails, and a third job
+runs the production smoke and accessibility checks against a fresh build.
+
+## Verification layers
+
+| Layer | Where | What it guards |
+| --- | --- | --- |
+| Unit and functional | `src/**/*.test.ts` | Board commands, review, projections, exports, drafts |
+| Property-based | `src/board/board-properties.test.ts` | Rules that hold for any edit sequence: valid ids and references, lossless save and reopen, undo/redo against a history model, inert Mermaid labels |
+| Fuzz | `src/board/board-file-fuzz.test.ts` | Opening arbitrary, damaged or hand-written files and stored drafts never throws, and anything accepted renders and saves |
+| Compatibility | `src/board/saved-board-compat.test.ts` | Frozen boards in `src/board/fixtures/` still open and save losslessly, with exports pinned by snapshot |
+| Coverage | `bunfig.toml` | Unit coverage stays above 95% of lines and 90% of functions for loaded modules |
+| Config | `tests/config/` | `.nvmrc`, `engines`, CI and `vercel.json` agree |
+| Acceptance | `tests/browser/` | Author workflows in Chromium against the development server |
+| Production smoke | `tests/browser/production-smoke.ts` | The deployed bundle loads its chunks and fonts, makes no off-origin requests, downloads and restores a board |
+| Accessibility | `tests/browser/accessibility.ts` | axe-core WCAG 2.2 A/AA checks on each main view, desktop and phone |
+
+Property and fuzz tests use [fast-check](https://fast-check.dev). A failure
+prints the smallest command sequence or file it found and a `seed`; pass
+`{ seed, path }` as the last argument to `fc.assert` to replay it. Generators
+live in `src/board/test-support/`. Never edit the compatibility fixtures: they
+stand in for files authors already have. When an export changes on purpose,
+review the snapshot diff and run `bun test --update-snapshots`.
 
 ## Project layout
 
@@ -44,10 +69,13 @@ src/
   app.ts                # Browser entry point
   board/                # Board model, session, file contract, preview and review
     *.test.ts           # Unit tests beside the modules they exercise
+    fixtures/           # Frozen saved boards for compatibility tests
+    test-support/       # Property and fuzz test generators
   ui/                   # Browser rendering, event handling and styles
     *.test.ts           # Unit tests for DOM-free UI state
 tests/
   browser/              # Chromium scenarios sharing one app server and browser
+  config/               # Toolchain and deploy settings agree across files
 public/                 # Static assets copied by Vite
 docs/
   prd/                  # Product requirements
@@ -112,7 +140,9 @@ failure, or timeout. A scenario that exceeds `ARGUMENT_SCENARIO_TIMEOUT`
 (default 180000 ms) fails and the rest still run.
 
 Add a scenario by exporting `(browser, appUrl) => Promise<void>` and registering
-it in `tests/browser/scenarios.ts`. Answer the app's confirmation dialogs with
+it in `tests/browser/scenarios.ts`. Scenarios in `buildScenarios` run only with
+`--build`, which serves `dist/` through `vite preview` instead of the
+development server. Answer the app's confirmation dialogs with
 `answerAppDialog` from `tests/browser/app-dialog.ts`.
 
 Temporary smoke-test files use `output/browser-smoke/` and are removed after the

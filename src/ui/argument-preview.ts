@@ -171,7 +171,8 @@ function renderPreviewStage(
           : '<p class="verification-note">Link format checked; source quality and factual accuracy are not verified.</p>'
       }
       <div class="outline-preview" ${mode === "outline" ? "" : "hidden"}>${renderWritingDocument(preview.writing)}</div>
-      <div class="mermaid-diagram" ${mode === "diagram" ? "" : "hidden"} role="img" aria-label="Rendered Argument Board workflow">
+      <!-- Focusable so keyboard users can scroll the canvas when it is zoomed or wider than a phone. -->
+      <div class="mermaid-diagram" ${mode === "diagram" ? "" : "hidden"} role="img" aria-label="Rendered Argument Board workflow" tabindex="0">
         <div class="mermaid-status">Rendering workflow...</div>
       </div>
       <p class="diagram-hint" ${mode === "diagram" ? "" : "hidden"}>Zoom for detail, or use Readable outline for the full argument and citations.</p>

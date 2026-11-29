@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 2,
+  "appName": "Argument Maker",
+  "title": "Should we move the *team* to a four-day week?",
+  "createdAt": "2026-11-29T09:00:00.000Z",
+  "updatedAt": "2026-11-29T09:00:00.000Z",
+  "gatheredFacts": [
+    {
+      "id": "fact-1",
+      "text": "Trial firms kept 98% of output.",
+      "touched": true,
+      "evidenceLink": "https://example.com/trial-report?year=2025#results",
+      "dataType": "fact",
+      "sourceTitle": "Four-day week trial report",
+      "sourceDate": "2025-02",
+      "quotation": "Output held steady."
+    },
+    {
+      "id": "fact-2",
+      "text": "Sick days fell by a third.",
+      "touched": true,
+      "evidenceLink": "https://example.com/trial-report?year=2025#results",
+      "dataType": "observation",
+      "sourceTitle": "Four-day week trial report",
+      "sourceDate": "2025-02"
+    },
+    {
+      "id": "fact-3",
+      "text": "Our own survey: 7 of 9 leads in favour.",
+      "touched": true,
+      "evidenceLink": "",
+      "dataType": "estimate",
+      "descriptiveCitation": "Internal survey, Nov 2026"
+    },
+    {
+      "id": "fact-4",
+      "text": "Customers noticed no change.",
+      "touched": true,
+      "evidenceLink": "not a link",
+      "dataType": "example"
+    },
+    {
+      "id": "fact-5",
+      "text": "",
+      "touched": true,
+      "evidenceLink": "",
+      "dataType": ""
+    }
+  ],
+  "scqa": {
+    "situation": {
+      "id": "situation",
+      "text": "We work five days & ship weekly.",
+      "touched": true,
+      "factIds": ["fact-3"]
+    },
+    "complication": {
+      "id": "complication",
+      "text": "Burnout scores rose 30% — \"high\" for 2 quarters.",
+      "touched": true,
+      "factIds": ["fact-2"]
+    },
+    "question": {
+      "id": "question",
+      "text": "Would a four-day week keep output steady?",
+      "touched": true
+    },
+    "answer": {
+      "id": "answer",
+      "text": "Yes, if we pilot it with clear <metrics>.",
+      "touched": true
+    }
+  },
+  "supportingArguments": [
+    {
+      "id": "argument-1",
+      "text": "Output holds when hours fall.",
+      "touched": true,
+      "factIds": ["fact-1", "fact-2", "fact-4"],
+      "mode": "evidence-backed",
+      "connection": "Trials match our work mix.",
+      "assumptions": "Our work is similar to trial firms.",
+      "objection": "Trials were self-selected.",
+      "weakensClaim": "A drop over 10% in our pilot.",
+      "futureGroup": "primary"
+    },
+    {
+      "id": "argument-1-copy",
+      "text": "Leads already want it.",
+      "touched": true,
+      "factIds": ["fact-1", "fact-2", "fact-4"],
+      "mode": "reasoning",
+      "connection": "Trials match our work mix.",
+      "assumptions": "Our work is similar to trial firms.",
+      "objection": "",
+      "weakensClaim": "A drop over 10% in our pilot."
+    },
+    {
+      "id": "argument-2",
+      "text": "",
+      "touched": false,
+      "factIds": [],
+      "mode": "reasoning"
+    }
+  ],
+  "audience": "Engineering leads",
+  "intendedOutcome": "Agree to a 3-month pilot",
+  "futureLayout": {
+    "zoom": 0.9
+  }
+}

@@ -112,6 +112,25 @@ describe("Argument Preview projection", () => {
     );
     expect(JSON.stringify(writing)).not.toContain("Unused research");
   });
+
+  test("gives hand-written ids that sanitize alike, or name a Mermaid keyword, their own diagram nodes", () => {
+    // Found by the board-file fuzz test: "a-b" and "a_b" both became node a_b, merging two arguments.
+    const board = completeFrame(createDefaultBoard());
+    const argument = board.supportingArguments[0]!;
+    board.supportingArguments = [
+      { ...argument, id: "a-b", text: "First" },
+      { ...argument, id: "a_b", text: "Second" },
+      { ...argument, id: "end", text: "Third" },
+    ];
+
+    const { mermaid } = projectArgumentPreview(board);
+
+    expect(mermaid).toContain('  a_b["First"]');
+    expect(mermaid).toContain('  a_b_2["Second"]');
+    expect(mermaid).toContain('  end_2["Third"]');
+    expect(mermaid).toContain("  answer --> a_b_2");
+    expect(mermaid).not.toMatch(/^ {2}end\[/m);
+  });
 });
 
 function completeFrame(initial: ArgumentBoard): ArgumentBoard {

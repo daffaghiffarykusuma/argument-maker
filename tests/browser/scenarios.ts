@@ -30,5 +30,11 @@ export const optInScenarios = {
   "compact-header-visual": () => import("./compact-header-visual.ts").then((m) => m.captureCompactHeaderVisuals),
 } satisfies Record<string, () => Promise<Scenario>>;
 
-export type ScenarioName = keyof typeof scenarios | keyof typeof optInScenarios;
+/** Run with `--build` against the production bundle that Vercel deploys, not the development server. */
+export const buildScenarios = {
+  "production-smoke": () => import("./production-smoke.ts").then((m) => m.verifyProductionSmoke),
+  accessibility: () => import("./accessibility.ts").then((m) => m.verifyAccessibility),
+} satisfies Record<string, () => Promise<Scenario>>;
+
+export type ScenarioName = keyof typeof scenarios | keyof typeof optInScenarios | keyof typeof buildScenarios;
 export const scenarioNames = Object.keys(scenarios) as Array<keyof typeof scenarios>;

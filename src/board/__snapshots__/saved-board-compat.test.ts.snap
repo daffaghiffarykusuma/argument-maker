@@ -1,0 +1,330 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`boards saved by earlier releases example-board.argument.json exports, diagram and review are unchanged 1`] = `
+{
+  "markdown": 
+"# Worked example: keyboard-friendly tabs
+
+## Situation
+Our editor has three workflow tabs.
+
+## Complication
+People using a keyboard need a predictable way to move between them.
+- The W3C tabs pattern describes Left and Right Arrow navigation for horizontal tabs. [1]
+
+## Question
+How should keyboard navigation work?
+
+## Answer
+Use the standard tab keyboard pattern and preserve focus during editing.
+
+## Supporting Argument 1
+Standard controls give keyboard users a familiar navigation pattern.
+- The W3C tabs pattern describes Left and Right Arrow navigation for horizontal tabs. [1]
+How this supports the answer: Arrow navigation lets users reach another workflow stage without stepping through every control.
+Assumptions: Users may navigate the editor with a keyboard.
+Possible objection: A pattern alone does not prove that the whole editor is usable.
+What would weaken the claim: Usability checks show that focus is lost or navigation remains confusing.
+
+## Sources
+[1] W3C WAI: Tabs pattern
+<https://www.w3.org/WAI/ARIA/apg/patterns/tabs/>
+Data Type: Fact
+
+Link format checked; source quality and factual accuracy are not verified.
+"
+,
+  "mermaid": 
+"flowchart TD
+  situation["Our editor has three workflow tabs."]
+  complication["People using a keyboard need a predictable way to move between them."]
+  question["How should keyboard navigation work?"]
+  answer["Use the standard tab keyboard pattern and preserve focus during editing."]
+  situation --> complication
+  complication --> question
+  question --> answer
+  complication_fact_1_fact_1["Fact: The W3C tabs pattern describes Left and Right Arrow navigation for horizontal tabs."]
+  complication --> complication_fact_1_fact_1
+  argument_1["Standard controls give keyboard users a familiar navigation pattern."]
+  answer --> argument_1
+  argument_1_fact_1_fact_1["Fact: The W3C tabs pattern describes Left and Right Arrow navigation for horizontal tabs."]
+  argument_1 --> argument_1_fact_1_fact_1"
+,
+  "outline": 
+"Worked example: keyboard-friendly tabs
+
+Situation
+Our editor has three workflow tabs.
+
+Complication
+People using a keyboard need a predictable way to move between them.
+- The W3C tabs pattern describes Left and Right Arrow navigation for horizontal tabs. [1]
+
+Question
+How should keyboard navigation work?
+
+Answer
+Use the standard tab keyboard pattern and preserve focus during editing.
+
+Supporting Argument 1
+Standard controls give keyboard users a familiar navigation pattern.
+Support Mode: Evidence-backed
+- The W3C tabs pattern describes Left and Right Arrow navigation for horizontal tabs. [1]
+
+Sources
+[1] W3C WAI: Tabs pattern
+https://www.w3.org/WAI/ARIA/apg/patterns/tabs/
+Data Type: Fact
+
+Link format checked; source quality and factual accuracy are not verified.
+"
+,
+  "review": [],
+  "text": 
+"Worked example: keyboard-friendly tabs
+
+Draft
+
+Situation
+Our editor has three workflow tabs.
+
+Complication
+People using a keyboard need a predictable way to move between them.
+- The W3C tabs pattern describes Left and Right Arrow navigation for horizontal tabs. [1]
+
+Question
+How should keyboard navigation work?
+
+Answer
+Use the standard tab keyboard pattern and preserve focus during editing.
+
+Supporting Argument 1
+Standard controls give keyboard users a familiar navigation pattern.
+- The W3C tabs pattern describes Left and Right Arrow navigation for horizontal tabs. [1]
+How this supports the answer: Arrow navigation lets users reach another workflow stage without stepping through every control.
+Assumptions: Users may navigate the editor with a keyboard.
+Possible objection: A pattern alone does not prove that the whole editor is usable.
+What would weaken the claim: Usability checks show that focus is lost or navigation remains confusing.
+
+Sources
+[1] W3C WAI: Tabs pattern
+https://www.w3.org/WAI/ARIA/apg/patterns/tabs/
+Data Type: Fact
+
+Link format checked; source quality and factual accuracy are not verified.
+"
+,
+}
+`;
+
+exports[`boards saved by earlier releases full-featured-board.argument.json exports, diagram and review are unchanged 1`] = `
+{
+  "markdown": 
+"# Should we move the \\*team\\* to a four-day week?
+
+## Situation
+We work five days & ship weekly.
+- Our own survey: 7 of 9 leads in favour. [1]
+
+## Complication
+Burnout scores rose 30% — "high" for 2 quarters.
+- Sick days fell by a third. [2]
+
+## Question
+Would a four-day week keep output steady?
+
+## Answer
+Yes, if we pilot it with clear \\<metrics\\>.
+
+## Supporting Argument 1
+Output holds when hours fall.
+- Trial firms kept 98% of output. [3]
+- Sick days fell by a third. [2]
+- Customers noticed no change. [4] [Invalid evidence link]
+How this supports the answer: Trials match our work mix.
+Assumptions: Our work is similar to trial firms.
+Possible objection: Trials were self-selected.
+What would weaken the claim: A drop over 10% in our pilot.
+
+## Supporting Argument 2
+Leads already want it.
+- Trial firms kept 98% of output. [3]
+- Sick days fell by a third. [2]
+- Customers noticed no change. [4] [Invalid evidence link]
+How this supports the answer: Trials match our work mix.
+Assumptions: Our work is similar to trial firms.
+What would weaken the claim: A drop over 10% in our pilot.
+
+## Sources
+[1] Our own survey: 7 of 9 leads in favour.
+Descriptive citation: Internal survey, Nov 2026
+Data Type: Estimate
+
+[2] Four-day week trial report
+<https://example.com/trial-report?year=2025#results>
+Data Type: Observation
+Source date: 2025-02
+
+[3] Four-day week trial report
+<https://example.com/trial-report?year=2025#results>
+Data Type: Fact
+Source date: 2025-02
+Quotation: Output held steady.
+
+[4] Customers noticed no change.
+[Missing or invalid evidence link]
+Data Type: Example
+
+Link format checked; source quality and factual accuracy are not verified.
+"
+,
+  "mermaid": 
+"flowchart TD
+  situation["We work five days #38; ship weekly."]
+  complication["Burnout scores rose 30#37; — #34;high#34; for 2 quarters."]
+  question["Would a four-day week keep output steady?"]
+  answer["Yes, if we pilot it with clear #60;metrics#62;."]
+  situation --> complication
+  complication --> question
+  question --> answer
+  situation_fact_1_fact_3["Estimate: Our own survey: 7 of 9 leads in favour."]
+  situation --> situation_fact_1_fact_3
+  complication_fact_1_fact_2["Observation: Sick days fell by a third."]
+  complication --> complication_fact_1_fact_2
+  argument_1["Output holds when hours fall."]
+  answer --> argument_1
+  argument_1_fact_1_fact_1["Fact: Trial firms kept 98#37; of output."]
+  argument_1 --> argument_1_fact_1_fact_1
+  argument_1_fact_2_fact_2["Observation: Sick days fell by a third."]
+  argument_1 --> argument_1_fact_2_fact_2
+  argument_1_fact_3_fact_4["Example: Customers noticed no change. [Invalid evidence link]"]
+  argument_1 --> argument_1_fact_3_fact_4
+  argument_1_copy["Leads already want it."]
+  answer --> argument_1_copy
+  argument_1_copy_fact_1_fact_1["Fact: Trial firms kept 98#37; of output."]
+  argument_1_copy --> argument_1_copy_fact_1_fact_1
+  argument_1_copy_fact_2_fact_2["Observation: Sick days fell by a third."]
+  argument_1_copy --> argument_1_copy_fact_2_fact_2
+  argument_1_copy_fact_3_fact_4["Example: Customers noticed no change. [Invalid evidence link]"]
+  argument_1_copy --> argument_1_copy_fact_3_fact_4"
+,
+  "outline": 
+"Should we move the *team* to a four-day week?
+
+Situation
+We work five days & ship weekly.
+- Our own survey: 7 of 9 leads in favour. [1]
+
+Complication
+Burnout scores rose 30% — "high" for 2 quarters.
+- Sick days fell by a third. [2]
+
+Question
+Would a four-day week keep output steady?
+
+Answer
+Yes, if we pilot it with clear <metrics>.
+
+Supporting Argument 1
+Output holds when hours fall.
+Support Mode: Evidence-backed
+- Trial firms kept 98% of output. [3]
+- Sick days fell by a third. [2]
+- Customers noticed no change. [4] [Invalid evidence link]
+
+Supporting Argument 2
+Leads already want it.
+Support Mode: Reasoning / Interpretation
+- Trial firms kept 98% of output. [3]
+- Sick days fell by a third. [2]
+- Customers noticed no change. [4] [Invalid evidence link]
+
+Sources
+[1] Our own survey: 7 of 9 leads in favour.
+Descriptive citation: Internal survey, Nov 2026
+Data Type: Estimate
+
+[2] Four-day week trial report
+https://example.com/trial-report?year=2025#results
+Data Type: Observation
+Source date: 2025-02
+
+[3] Four-day week trial report
+https://example.com/trial-report?year=2025#results
+Data Type: Fact
+Source date: 2025-02
+Quotation: Output held steady.
+
+[4] Customers noticed no change.
+[Missing or invalid evidence link]
+Data Type: Example
+
+Link format checked; source quality and factual accuracy are not verified.
+"
+,
+  "review": [
+    "incomplete-attached-fact fact-4",
+  ],
+  "text": 
+"Should we move the *team* to a four-day week?
+
+Draft
+
+Situation
+We work five days & ship weekly.
+- Our own survey: 7 of 9 leads in favour. [1]
+
+Complication
+Burnout scores rose 30% — "high" for 2 quarters.
+- Sick days fell by a third. [2]
+
+Question
+Would a four-day week keep output steady?
+
+Answer
+Yes, if we pilot it with clear <metrics>.
+
+Supporting Argument 1
+Output holds when hours fall.
+- Trial firms kept 98% of output. [3]
+- Sick days fell by a third. [2]
+- Customers noticed no change. [4] [Invalid evidence link]
+How this supports the answer: Trials match our work mix.
+Assumptions: Our work is similar to trial firms.
+Possible objection: Trials were self-selected.
+What would weaken the claim: A drop over 10% in our pilot.
+
+Supporting Argument 2
+Leads already want it.
+- Trial firms kept 98% of output. [3]
+- Sick days fell by a third. [2]
+- Customers noticed no change. [4] [Invalid evidence link]
+How this supports the answer: Trials match our work mix.
+Assumptions: Our work is similar to trial firms.
+What would weaken the claim: A drop over 10% in our pilot.
+
+Sources
+[1] Our own survey: 7 of 9 leads in favour.
+Descriptive citation: Internal survey, Nov 2026
+Data Type: Estimate
+
+[2] Four-day week trial report
+https://example.com/trial-report?year=2025#results
+Data Type: Observation
+Source date: 2025-02
+
+[3] Four-day week trial report
+https://example.com/trial-report?year=2025#results
+Data Type: Fact
+Source date: 2025-02
+Quotation: Output held steady.
+
+[4] Customers noticed no change.
+[Missing or invalid evidence link]
+Data Type: Example
+
+Link format checked; source quality and factual accuracy are not verified.
+"
+,
+}
+`;
