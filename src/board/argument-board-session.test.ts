@@ -4,7 +4,7 @@ import { createArgumentBoardSession } from "./argument-board-session";
 import { createExportFile } from "./export-file-contract";
 
 describe("Argument Board session", () => {
-  test("refreshes readiness after edits, undo, redo, clear, and import", () => {
+  test("refreshes readiness after edits, undo, redo, clear, and import", async () => {
     const session = createArgumentBoardSession();
     const incompleteFacts = () => session.snapshot().issues.filter((issue) => issue.code === "incomplete-attached-fact");
     session.dispatch({ type: "create-gathered-fact", destinationId: "situation" });
@@ -24,7 +24,7 @@ describe("Argument Board session", () => {
     const incompleteFile = session.exportFile();
     session.redo();
     expect(incompleteFacts()).toHaveLength(0);
-    session.importFile(incompleteFile.contents, () => true);
+    await session.importFile(incompleteFile.contents, () => true);
     expect(incompleteFacts()).toHaveLength(1);
     session.clear();
     expect(incompleteFacts()).toHaveLength(0);
@@ -88,7 +88,7 @@ describe("Argument Board session", () => {
     expect(session.snapshot().board.supportingArguments[0]!.factIds).toEqual([factId]);
   });
 
-  test("makes Clear Board and valid import replacement undoable while rejected imports preserve history", () => {
+  test("makes Clear Board and valid import replacement undoable while rejected imports preserve history", async () => {
     const session = createArgumentBoardSession();
     session.dispatch({ type: "update-scqa", field: "answer", text: "Current answer" });
     session.clear();
@@ -101,19 +101,19 @@ describe("Argument Board session", () => {
       confirmationCount += 1;
       return false;
     };
-    const failed = session.importFile("{", rejectReplacement);
+    const failed = await session.importFile("{", rejectReplacement);
     expect(failed).toEqual({ ok: false, message: "This is not a readable Argument Board file." });
     expect(confirmationCount).toBe(0);
     expect(session.snapshot().board.scqa.answer.text).toBe("Current answer");
     expect(session.snapshot().canRedo).toBe(true);
 
     const importedFile = createExportFile({ ...createDefaultBoard(), title: "Imported board" });
-    expect(session.importFile(importedFile.contents, rejectReplacement)).toBeUndefined();
+    expect(await session.importFile(importedFile.contents, rejectReplacement)).toBeUndefined();
     expect(confirmationCount).toBe(1);
     expect(session.snapshot().board.scqa.answer.text).toBe("Current answer");
     expect(session.snapshot().canRedo).toBe(true);
 
-    expect(session.importFile(importedFile.contents, () => true)?.ok).toBe(true);
+    expect((await session.importFile(importedFile.contents, async () => true))?.ok).toBe(true);
     expect(session.snapshot().board.title).toBe("Imported board");
     session.undo();
     expect(session.snapshot().board.scqa.answer.text).toBe("Current answer");

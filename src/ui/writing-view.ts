@@ -1,4 +1,6 @@
-import type { WritingDocument } from "../board/argument-preview-projection";
+import type { ArgumentBoard } from "../board/argument-board";
+import { hasOutlineContent } from "../board/construction-guidance";
+import { projectArgumentPreview, type WritingDocument } from "../board/argument-preview-projection";
 import { escapeAttr, escapeHtml } from "./html";
 
 export function renderWritingDocument(doc: WritingDocument, idPrefix = "outline", options: { draft?: boolean } = {}): string {
@@ -32,4 +34,18 @@ export function renderWritingDocument(doc: WritingDocument, idPrefix = "outline"
     }</section>
     <p class="verification-note">Link format checked; source quality and factual accuracy are not verified.</p>
   </article>`;
+}
+
+export function renderCompactOutline(board: ArgumentBoard): string {
+  if (!hasOutlineContent(board)) return "<p>Your outline will take shape as you write.</p>";
+  return projectArgumentPreview(board)
+    .writing.sections.map(
+      (section) =>
+        `<div class="outline-item"><strong>${escapeHtml(section.label)}</strong><p>${escapeHtml(section.text || "Not written yet")}</p>${section.facts.length ? `<span>${section.facts.length} attached fact${section.facts.length === 1 ? "" : "s"}</span>` : ""}</div>`,
+    )
+    .join("");
+}
+
+export function renderPrintDocument(board: ArgumentBoard, draft = false): string {
+  return `<div class="print-document">${renderWritingDocument(projectArgumentPreview(board).writing, "print", { draft })}</div>`;
 }

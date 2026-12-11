@@ -155,7 +155,7 @@ export function createLocalDraft({ storage, initialSession, onChange = () => {},
       if (persisted === null && !session.hasTouchedContent()) return;
       if (enabled && (key === localDraftKey || key === null)) pause();
     },
-    loadOther(confirmReplacement: () => boolean): boolean {
+    async loadOther(confirmReplacement: () => boolean | Promise<boolean>): Promise<boolean> {
       cancelPendingSave();
       let contents: string | null;
       try {
@@ -168,7 +168,7 @@ export function createLocalDraft({ storage, initialSession, onChange = () => {},
         pause(unreadableStatus);
         return false;
       }
-      const result = session.importFile(contents, confirmReplacement);
+      const result = await session.importFile(contents, confirmReplacement);
       if (!result?.ok) {
         pause(result ? unreadableStatus : conflictStatus);
         return false;

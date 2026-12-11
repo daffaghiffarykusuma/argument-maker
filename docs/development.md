@@ -83,42 +83,53 @@ docs/
 ```
 
 Start with `src/board/argument-board.ts` for board data and commands,
-`src/board/argument-board-session.ts` for workflow state and undo/redo, or
-`src/ui/argument-board-browser.ts` for UI changes. UI commands are registered by
-`data-action` name in the `actions` table there; buttons and keyboard shortcuts
-dispatch through the same handlers. Product terminology lives in
-[GLOSSARY.md](../GLOSSARY.md).
+`src/board/argument-board-session.ts` for workflow state and undo/redo,
+`src/ui/workspace-controller.ts` for DOM-free UI workflow orchestration, or
+`src/ui/argument-board-browser.ts` for the browser DOM adapter. UI commands are
+registered by `data-action` name in `src/ui/workspace-controller.ts`; buttons,
+keyboard shortcuts, and unit tests dispatch through the same interface. Product
+terminology lives in [GLOSSARY.md](../GLOSSARY.md).
 
 `src/board/local-draft.ts` owns draft restoration, save timing, conflict choices,
-saved-board tracking, and whether to suggest turning saving on. It coordinates the
-session's existing import and undo behavior. Browser controls forward events and
-display its snapshot; recovery tests use memory storage and a controlled clock
-through the same interface.
+saved-board tracking, and whether to suggest turning saving on. Both
+`session.importFile` and `localDraft.loadOther` accept synchronous or
+asynchronous replacement confirmation so validation and conflict checks happen
+before prompting the author. Recovery tests use memory storage and a controlled
+clock through the same interface.
 
 `src/board/fact-library.ts` owns the rules for Gather Facts and Fact
-Attachments: search and filters, which facts a destination can attach and why,
-fact usage, and what deleting a fact affects. `src/board/construction-guidance.ts`
-suggests the next construction step. Both are unit-tested without a browser.
+Attachments: search and filters, incomplete-fact guidance, Evidence-backed
+attachment requirements, which facts a destination can attach and why, fact
+usage, and what deleting a fact affects. `src/board/review.ts` emits typed
+`ReviewIssue.target` values for Structural checks, and
+`src/board/construction-guidance.ts` suggests the next construction step and
+tracks whether the author has started. All three are unit-tested without a
+browser.
 
 `src/ui/gathered-fact-editing.ts` owns fact-field rendering and editing, shared
-editor updates, search/filter state, and filtered-card reconciliation. It keeps
-the active editor intact and refreshes completeness across Fact Attachments.
-One function decides how a fact's completeness shows, for the full render and
-for partial refreshes alike.
+editor updates, lazy editor/picker hydration, attachment-picker interactions,
+fact/attachment DOM ID resolution, search/filter state, and filtered-card
+reconciliation. It keeps the active editor intact and refreshes completeness
+across Fact Attachments. One function decides how a fact's completeness shows,
+for the full render and for partial refreshes alike.
 
 `src/ui/writing-review-gate.ts` owns the optional Reasoning review in front of
 Writing exports: which panel replaces the stage, which export is waiting, and
-whether exports carry the Draft label. It has no DOM and is unit-tested.
-`src/ui/editing-position.ts` remembers where the author is writing, holds that
-place across the Reasoning review or outline dialog, and restores focus,
-selection and scroll after re-rendering. `src/ui/region.ts` replaces one region
-of markup while keeping its open disclosures and focused control.
+whether exports carry the Draft label. `src/ui/writing-view.ts` and
+`src/ui/reasoning-review.ts` own pure HTML rendering for Writing exports, print,
+compact outlines, Structural checks, Reasoning notes, and the Review stage. All
+three have no DOM dependencies and are unit-tested.
+
+`src/ui/editing-position.ts` owns DOM-surface preservation for a mounted app:
+open disclosure state, unchanged-HTML region patching, menu and outline-dialog
+lifecycle, and editing-position (focus, selection, and scroll) restoration
+across renders and stage excursions.
 
 `src/ui/app-dialog.ts` provides the in-page confirmation and shortcut dialogs
 used instead of `window.confirm` and `window.alert`. A dialog settles in the same
 task as the author's choice, so the outcome is applied before it is seen to close.
-The notice region in `argument-board-browser.ts` shows copy feedback, file errors,
-and Undo offers; an Undo offer expires as soon as the board changes again.
+`src/ui/workspace-controller.ts` owns copy feedback, file errors, and Undo
+offers; an Undo offer expires as soon as the board changes again.
 
 `src/board/argument-preview-projection.ts` is the one projection of a board for
 reading: the Mermaid diagram, evidence groups, and the writing document with

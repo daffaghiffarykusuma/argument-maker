@@ -73,13 +73,13 @@ export function createArgumentBoardSession(initialBoard = createDefaultBoard()) 
     clear() {
       commit(createDefaultBoard());
     },
-    importFile(contents: string, confirmReplacement: () => boolean) {
+    async importFile(contents: string, confirmReplacement: () => boolean | Promise<boolean>) {
       const result = parseExportFile(contents);
       if (!result.ok) {
         return result;
       }
 
-      if (hasTouchedContent(board) && !confirmReplacement()) {
+      if (hasTouchedContent(board) && !(await confirmReplacement())) {
         return;
       }
 

@@ -1,7 +1,24 @@
-import { destinationLabel, type ArgumentBoard, type SupportMode } from "../board/argument-board";
-import { parseExportFile } from "../board/export-file-contract";
-import { confirmAction, showShortcuts, type ConfirmOptions } from "./app-dialog";
+import type { ArgumentBoard, SupportMode } from "../board/argument-board";
 import type { ArgumentBoardSession, WorkflowStage } from "../board/argument-board-session";
+import { hasStarted, narrativeGuidance, suggestStartingStep } from "../board/construction-guidance";
+import { usedFactCount } from "../board/fact-library";
+import { confirmAction, isModalOpen, showShortcuts } from "./app-dialog";
+import { createArgumentPreview, preloadDiagramRenderer } from "./argument-preview";
+import { createEditingPosition, isTyping } from "./editing-position";
+import { createGatheredFactEditing } from "./gathered-fact-editing";
+import { escapeAttr, escapeHtml, safeDomId } from "./html";
+import { renderChecklistContent, renderReasoningPrompts, renderReviewStage, renderWritingInvitation } from "./reasoning-review";
+import {
+  createWorkspaceController,
+  stageForShortcut,
+  workflowStages,
+  type FieldChange,
+  type FocusTarget,
+  type Notice,
+  type RenderDirective,
+} from "./workspace-controller";
+import type { WritingLabel } from "./writing-review-gate";
+import { renderCompactOutline, renderPrintDocument } from "./writing-view";
 
 type IconName =
   | "copy"
@@ -47,64 +64,549 @@ const commandDeskActions = {
   moveArgumentDown: { action: "move-argument", label: "Move Supporting Argument Down", icon: "down" },
   duplicateArgument: { action: "duplicate-argument", label: "Duplicate Supporting Argument", icon: "copy" },
   deleteArgument: { action: "delete-argument", label: "Delete Supporting Argument", icon: "trash", danger: true },
-  copyMermaid: { action: "copy-mermaid", label: "Copy Mermaid", icon: "copy" },
 } as const satisfies Record<string, CommandDeskActionControl>;
 
-import { hasOutlineContent, narrativeGuidance, suggestStartingStep } from "../board/construction-guidance";
-import { createExampleBoard } from "../board/example-board";
-import { factDeletionImpact, usedFactCount } from "../board/fact-library";
-import { views, type Notice, type ViewState } from "./board-view-state";
-import { mountBoardControls, renderDraftControls } from "./board-controls";
-import { renderReasoningPrompts, renderCompactOutline, renderPrintDocument } from "./enhancement-view";
-import { escapeHtml, escapeAttr, isTyping, safeDomId } from "./html";
-import type { GatheredFactEditing } from "./gathered-fact-editing";
-import { renderExportWaiting, renderReviewChecks, renderReviewReasoning, renderWritingInvitation } from "./reasoning-review";
-import { replaceRegion } from "./region";
-import { preloadDiagramRenderer } from "./argument-preview";
-import type { WritingAction, WritingGateEvent, WritingLabel } from "./writing-review-gate";
+const conflictActions =
+  '<div class="conflict-actions"><button type="button" data-action="load-other-draft">Load other draft</button><button type="button" data-action="keep-this-draft">Keep saving this board</button></div>';
 
+const mounts = new WeakMap<HTMLDivElement, () => void>();
+
+/** Mounts the Argument Board browser adapter on `appRoot`, disposing any earlier mount on the same element. */
 export function mountArgumentBoardApp(appRoot: HTMLDivElement, initialSession?: ArgumentBoardSession) {
-  const session = mountBoardControls(appRoot, initialSession, {
-    render,
-    change: handleChange,
-    action: handleAction,
-    upload: openBoardFile,
-    refresh: refreshEditingState,
-  });
-  render(appRoot, session);
+  mounts.get(appRoot)?.();
+  const lifecycle = new AbortController();
+  const { signal } = lifecycle;
+  let renderTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const cancelRender = () => {
+    if (renderTimer) clearTimeout(renderTimer);
+    renderTimer = undefined;
+  };
+
+  const preview = createArgumentPreview(appRoot);
+  let facts: ReturnType<typeof createGatheredFactEditing>;
+  let positions: ReturnType<typeof createEditingPosition>;
+
+  const controller = createWorkspaceController(
+    {
+      storage: {
+        getItem: (key) => window.localStorage.getItem(key),
+        setItem: (key, value) => window.localStorage.setItem(key, value),
+        removeItem: (key) => window.localStorage.removeItem(key),
+      },
+      confirm: confirmAction,
+      copyText: (text) => navigator.clipboard.writeText(text),
+      download: downloadFile,
+      print: (board, draft) => {
+        appRoot.querySelector(".print-document")!.outerHTML = renderPrintDocument(board, draft);
+        window.print();
+      },
+      showShortcuts,
+      platform: navigator.platform,
+      onRender: applyRenderDirective,
+      onDraftChange: updateDraftControls,
+      onNoticeChange: () => syncNotice(controller.session.snapshot().board),
+      onPreviewMode: (mode) => preview.setMode(mode),
+      onPreviewZoom: (direction) => preview.zoom(direction),
+      onFactCreated: (factId) => facts.beginFact(factId),
+      onResetUi: (scope, options) => {
+        facts.reset(scope);
+        if (scope === "all") positions.reset();
+        if (options?.collapseReadiness) positions.disclosures.set("readiness", false);
+      },
+    },
+    initialSession,
+  );
+
+  const { session, draft, writing } = controller;
+  positions = createEditingPosition(
+    appRoot,
+    () => session.snapshot().stage,
+    (id) => facts.reveal(id),
+  );
+  facts = createGatheredFactEditing(appRoot, session, positions.disclosures);
+
+  function resolveFocusId(target: FocusTarget): string {
+    switch (target.kind) {
+      case "id":
+        return target.id;
+      case "stage-heading":
+        return `stage-heading-${target.stage}`;
+      case "argument":
+        return `argument-text-${safeDomId(target.argumentId)}`;
+      case "scqa":
+        return `scqa-${target.field}`;
+      case "writing-menu":
+        return "writing-menu-toggle";
+      case "writing-invitation":
+        return "writing-invitation-heading";
+      case "fact":
+      case "add-fact":
+      case "attached-fact":
+      case "attachment-picker":
+        return facts.resolveFocusId(target);
+    }
+  }
+
+  function applyRenderDirective(directive: RenderDirective) {
+    switch (directive.mode) {
+      case "render":
+        if (directive.leftStage) positions.hold(directive.leftStage);
+        render();
+        if (directive.focus) positions.focus(resolveFocusId(directive.focus));
+        return;
+      case "rerender":
+        positions.rerender(render);
+        return;
+      case "switch-stage": {
+        if (directive.from !== directive.to) positions.hold(directive.from);
+        const held = directive.from === directive.to || directive.focusTab ? undefined : positions.release(directive.to);
+        render();
+        if (directive.focusTab) appRoot.querySelector<HTMLButtonElement>(`[data-stage="${directive.to}"]`)?.focus();
+        else positions.restoreStage(directive.to, held);
+        return;
+      }
+      case "focus":
+        document.getElementById(resolveFocusId(directive.target))?.focus();
+        return;
+    }
+  }
+
+  function render() {
+    positions.disclosures.capture();
+    draft.flush();
+    const snapshot = session.snapshot();
+    const writingView = writing.view();
+    const notice = controller.currentNotice(snapshot.board);
+    syncDocumentTitle(snapshot.board);
+
+    appRoot.innerHTML = `
+      <div class="app-shell">
+        ${renderWorkspaceHeader(snapshot.canUndo, snapshot.canRedo, writingView.label)}
+        <main class="desk-main">
+          ${renderTopbar(snapshot.board)}
+          <div class="draft-controls">${renderDraftControls(draft.snapshot())}</div>
+          <div class="stage-bar${writingView.panel === "stage" ? "" : " stage-covered"}">
+          ${renderStageNavigation(snapshot.stage)}
+          ${snapshot.stage === "construct" && writingView.panel === "stage" ? `<div class="review-entry"><button type="button" id="view-outline" class="view-outline" data-action="open-outline" aria-haspopup="dialog" aria-controls="outline-panel">${renderIcon("outline")}View outline</button></div>` : ""}
+          </div>
+          ${writingView.panel === "invitation" ? renderWritingInvitation() : renderStage(snapshot.board, snapshot.stage, snapshot.issues)}
+          ${renderPrintDocument(snapshot.board, writingView.draft)}
+        </main>
+        <div class="${noticeClass(notice)}" role="status" aria-label="Notifications" aria-live="polite" aria-atomic="true">${renderNotice(notice)}</div>
+      </div>
+    `;
+
+    positions.disclosures.restore();
+    void preview.sync();
+    if (hasStarted(snapshot.board)) preloadDiagramRenderer({ idle: true });
+  }
+
+  function renderStage(board: ArgumentBoard, stage: WorkflowStage, issues: ReturnType<ArgumentBoardSession["snapshot"]>["issues"]): string {
+    if (stage === "gather") return facts.renderLibrary(board);
+    if (stage === "construct") return renderConstructStage(board, issues, facts);
+    return renderReviewStage(board, issues, preview.render(board), writing.view().waiting);
+  }
+
+  function syncNotice(board: ArgumentBoard) {
+    const region = appRoot.querySelector<HTMLElement>(".notice");
+    if (!region) return;
+    const notice = controller.currentNotice(board);
+    const markup = renderNotice(notice);
+    region.className = noticeClass(notice);
+    // Leave unchanged content alone so a focused Undo button keeps focus.
+    if (region.innerHTML !== markup) region.innerHTML = markup;
+  }
+
+  function updateDraftControls() {
+    const region = appRoot.querySelector(".draft-controls");
+    if (!region) return;
+    const state = draft.snapshot();
+    const checkbox = region.querySelector<HTMLInputElement>('[data-action="autosave"]');
+    if (checkbox) checkbox.checked = state.enabled;
+    const status = region.querySelector(".save-status");
+    if (status) status.textContent = state.status;
+    const existing = region.querySelector(".conflict-actions");
+    if (state.conflict && !existing) region.insertAdjacentHTML("beforeend", conflictActions);
+    else if (!state.conflict && existing) {
+      const restoreFocus = existing.contains(document.activeElement);
+      existing.remove();
+      if (restoreFocus) checkbox?.focus({ preventScroll: true });
+    }
+  }
+
+  /** Update the regions that summarize the board while an editor inside them keeps focus. */
+  function refreshEditingState() {
+    const { board, issues } = session.snapshot();
+    syncDocumentTitle(board);
+    syncNotice(board);
+    // The live regions below belong to Construct Argument; elsewhere, searching a large page for them costs every keystroke.
+    const construct = appRoot.querySelector("#stage-panel-construct");
+    if (!construct) return;
+    for (const section of ["context", "planning"] as const) {
+      positions.replaceRegion(construct.querySelector(`[data-framing-summary="${section}"]`), renderFramingSummary(board, section));
+    }
+    for (const outline of construct.querySelectorAll(".construction-outline-content")) {
+      positions.replaceRegion(outline, renderCompactOutline(board));
+    }
+    // The next-step strip sits above the editor; changing it mid-typing would push the field being typed in.
+    if (!isTyping()) positions.replaceRegion(construct.querySelector(".starting-guidance"), renderStartingGuidance(board));
+    positions.replaceRegion(construct.querySelector(".checklist"), renderChecklistContent(board, issues));
+    for (const field of ["question", "answer", "situation", "complication"] as const) {
+      const message = appRoot.querySelector<HTMLElement>(`#scqa-${field}-guidance`);
+      if (message) {
+        message.textContent = narrativeGuidance(board, field);
+        message.hidden = !message.textContent;
+      }
+    }
+  }
+
+  async function uploadFile(file: File) {
+    await controller.openBoardFile(file.name, await file.text());
+  }
+
+  // Bind DOM & window listeners with AbortController cleanup so remounts leak nothing.
+  positions.watchWideOutline(signal);
+
+  appRoot.addEventListener(
+    "cancel",
+    (event) => {
+      if (event.target instanceof HTMLDialogElement && event.target.id === "outline-panel") {
+        event.preventDefault();
+        positions.closeOutline();
+      }
+    },
+    { capture: true, signal },
+  );
+
+  // Pointing at or tabbing to Review signals the diagram is next; start fetching and drawing it before the click.
+  for (const eventName of ["pointerover", "focusin"]) {
+    appRoot.addEventListener(
+      eventName,
+      (event) => {
+        if (!(event.target instanceof Element) || !event.target.closest('[data-stage="preview"], [data-action="review-writing"]')) return;
+        preloadDiagramRenderer();
+        if (session.snapshot().stage !== "preview") preview.prepare(session.snapshot().board);
+      },
+      { signal },
+    );
+  }
+
+  // Record the writing location before moving to utility controls can scroll it away.
+  for (const eventName of ["focusin", "input", "keyup", "pointerup"]) {
+    appRoot.addEventListener(eventName, (event) => positions.track(event.target), { signal });
+  }
+  for (const eventName of ["wheel", "touchmove"]) {
+    appRoot.addEventListener(
+      eventName,
+      () => {
+        const active = document.activeElement;
+        requestAnimationFrame(() => {
+          if (active === document.activeElement) positions.track(active);
+        });
+      },
+      { passive: true, signal },
+    );
+  }
+
+  appRoot.addEventListener(
+    "toggle",
+    (event) => {
+      if (facts.handleEvent(event) === "picker-opened") cancelRender();
+      positions.syncDisclosure(event.target);
+    },
+    { capture: true, signal },
+  );
+
+  appRoot.addEventListener(
+    "input",
+    (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+      const factOutcome = facts.handleEvent(event);
+      if (factOutcome === "handled") return;
+      if (target.type === "checkbox" || target.type === "radio" || target.type === "file") return;
+      if (factOutcome === "ignored") {
+        const change = readFieldChange(target);
+        if (change) controller.applyFieldChange(change, target.id, false);
+      }
+      draft.scheduleSave();
+      const snapshot = session.snapshot();
+      for (const action of ["undo", "redo"] as const) {
+        const button = appRoot.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
+        if (button) button.disabled = action === "undo" ? !snapshot.canUndo : !snapshot.canRedo;
+      }
+      refreshEditingState();
+      updateDraftControls();
+    },
+    { signal },
+  );
+
+  appRoot.addEventListener(
+    "change",
+    (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement && target.type === "file") {
+        positions.closeMenus();
+        const file = target.files?.[0];
+        target.value = "";
+        cancelRender();
+        if (file) void uploadFile(file);
+        return;
+      }
+      if (target instanceof HTMLInputElement && target.dataset.action === "autosave") {
+        cancelRender();
+        controller.setAutosave(target.checked);
+        return;
+      }
+      const factOutcome = facts.handleEvent(event);
+      if (factOutcome === "handled") return;
+      if (factOutcome === "edited-rerender") {
+        cancelRender();
+        positions.rerender(render);
+        return;
+      }
+      if (target instanceof HTMLSelectElement || (target instanceof HTMLInputElement && target.type === "radio")) {
+        cancelRender();
+        session.finishEdit();
+        const change = readFieldChange(target);
+        if (change) controller.applyFieldChange(change, undefined, true);
+      }
+    },
+    { signal },
+  );
+
+  appRoot.addEventListener(
+    "focusout",
+    (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) || !target.dataset.action) return;
+      if (["autosave", "upload", "mode-change"].includes(target.dataset.action)) return;
+      const factOutcome = facts.handleEvent(event);
+      if (factOutcome === "handled") return;
+      session.finishEdit();
+      cancelRender();
+      // Let the browser finish Tab or the pointer click before replacing the DOM.
+      renderTimer = setTimeout(() => {
+        if (
+          factOutcome === "fact-blur" ||
+          document.activeElement?.matches("input, textarea, select, #view-outline") ||
+          positions.isOutlineOpen() ||
+          document.activeElement?.closest(".construction-disclosure > summary")
+        ) {
+          facts.reconcile();
+          refreshEditingState();
+          draft.flush();
+          updateDraftControls();
+        } else positions.rerender(render);
+      }, 0);
+    },
+    { signal },
+  );
+
+  appRoot.addEventListener(
+    "click",
+    (event) => {
+      positions.closeMenus({ exceptContaining: event.target as Node });
+      if (facts.handleEvent(event) === "handled") {
+        cancelRender();
+        return;
+      }
+      const target = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
+      if (target?.dataset.action === "open-outline" || target?.dataset.action === "close-outline") {
+        cancelRender();
+        session.finishEdit();
+        if (target.dataset.action === "open-outline") positions.openOutline();
+        else positions.closeOutline();
+        return;
+      }
+      if (target?.matches("button")) {
+        positions.closeMenuContaining(target, true);
+        cancelRender();
+        session.finishEdit();
+        void controller.dispatchAction(target.dataset.action ?? "", { ...target.dataset });
+      }
+    },
+    { signal },
+  );
+
+  appRoot.addEventListener(
+    "keydown",
+    (event) => {
+      const target = event.target as HTMLElement;
+      if (event.key === "Tab" && target.closest("#outline-panel[open]")) {
+        event.preventDefault();
+        appRoot.querySelector<HTMLButtonElement>('#outline-panel [data-action="close-outline"]')?.focus();
+        return;
+      }
+      // The board title is one line of prose that wraps; Enter finishes it instead of breaking it.
+      if (event.key === "Enter" && target.id === "board-title") {
+        event.preventDefault();
+        return;
+      }
+      if (facts.handleEvent(event) === "handled") return;
+      if (event.key === "Escape" && positions.closeMenus({ focusSummary: true })) {
+        event.preventDefault();
+        return;
+      }
+      if (target.matches('[role="tab"]') && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        cancelRender();
+        const tabs = [...appRoot.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+        const index = tabs.indexOf(target as HTMLButtonElement);
+        const next =
+          event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? tabs.length - 1
+              : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+        controller.switchStage(tabs[next]!.dataset.stage as WorkflowStage, { focusTab: true });
+      } else if (target.matches(".file-button") && ["Enter", " "].includes(event.key)) {
+        event.preventDefault();
+        target.querySelector<HTMLInputElement>('input[type="file"]')?.click();
+      } else if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        ["z", "y"].includes(event.key.toLowerCase()) &&
+        !target.matches('input, textarea, [contenteditable="true"]')
+      ) {
+        event.preventDefault();
+        cancelRender();
+        void controller.dispatchAction(event.shiftKey || event.key.toLowerCase() === "y" ? "redo" : "undo");
+      }
+    },
+    { signal },
+  );
+
+  window.addEventListener(
+    "beforeunload",
+    (event) => {
+      draft.flush();
+      if (draft.snapshot().hasUnsavedChanges) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    },
+    { signal },
+  );
+  window.addEventListener("pagehide", () => draft.flush(), { signal });
+  window.addEventListener("storage", (event) => draft.storageChanged(event.key), { signal });
+
+  // Dropping a board file anywhere on the page opens it, like Upload Board.
+  let dragDepth = 0;
+  const carriesFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
+  const endDrag = () => {
+    dragDepth = 0;
+    appRoot.classList.remove("file-drop-active");
+  };
+  window.addEventListener(
+    "dragenter",
+    (event) => {
+      if (!carriesFiles(event)) return;
+      dragDepth += 1;
+      appRoot.classList.add("file-drop-active");
+    },
+    { signal },
+  );
+  window.addEventListener(
+    "dragleave",
+    (event) => {
+      if (!carriesFiles(event)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) endDrag();
+    },
+    { signal },
+  );
+  window.addEventListener(
+    "dragover",
+    (event) => {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer!.dropEffect = isModalOpen() ? "none" : "copy";
+    },
+    { signal },
+  );
+  window.addEventListener(
+    "drop",
+    (event) => {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      endDrag();
+      const file = event.dataTransfer?.files[0];
+      if (!file || isModalOpen()) return;
+      cancelRender();
+      session.finishEdit();
+      void uploadFile(file);
+    },
+    { signal },
+  );
+
+  // Page-wide shortcuts work wherever focus is, including text fields.
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.defaultPrevented || isModalOpen()) return;
+      const target = event.target instanceof HTMLElement ? event.target : document.body;
+      const modifier = event.ctrlKey || event.metaKey;
+      const typing = target.matches('input, textarea, select, [contenteditable="true"]');
+      let command: [string, Record<string, string>?] | undefined;
+      if (modifier && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") command = ["download"];
+      else if (event.altKey && !modifier && !event.shiftKey && /^Digit[1-9]$/.test(event.code)) {
+        const stage = stageForShortcut(Number(event.code.slice(5)));
+        if (stage) command = ["stage", { stage }];
+      } else if (event.key === "?" && !modifier && !event.altKey && !typing) command = ["show-shortcuts"];
+      if (!command) return;
+      event.preventDefault();
+      cancelRender();
+      session.finishEdit();
+      positions.closeMenus();
+      void controller.dispatchAction(command[0], command[1]);
+    },
+    { signal },
+  );
+
+  const dispose = () => {
+    cancelRender();
+    lifecycle.abort();
+    preview.dispose();
+    if (mounts.get(appRoot) === dispose) mounts.delete(appRoot);
+  };
+  mounts.set(appRoot, dispose);
+
+  render();
+  return { dispose };
 }
 
-function render(appRoot: HTMLDivElement, session: ArgumentBoardSession) {
-  const view = views.get(appRoot)!;
-  for (const details of appRoot.querySelectorAll<HTMLDetailsElement>("details[data-disclosure]"))
-    view.disclosures.set(details.dataset.disclosure!, details.open);
-  view.draft.flush();
-  const snapshot = session.snapshot();
-  const writing = view.writing.view();
-  syncDocumentTitle(snapshot.board);
-
-  appRoot.innerHTML = `
-    <div class="app-shell">
-      ${renderWorkspaceHeader(snapshot.canUndo, snapshot.canRedo, writing.label)}
-      <main class="desk-main">
-        ${renderTopbar(snapshot.board)}
-        <div class="draft-controls">${renderDraftControls(view)}</div>
-        <div class="stage-bar${writing.panel === "stage" ? "" : " stage-covered"}">
-        ${renderStageNavigation(snapshot.stage)}
-        ${snapshot.stage === "construct" && writing.panel === "stage" ? `<div class="review-entry"><button type="button" id="view-outline" class="view-outline" data-action="open-outline" aria-haspopup="dialog" aria-controls="outline-panel">${renderIcon("outline")}View outline</button></div>` : ""}
-        </div>
-        ${writing.panel === "invitation" ? renderWritingInvitation() : renderStage(snapshot.board, snapshot.stage, snapshot.issues, view)}
-        ${renderPrintDocument(snapshot.board, writing.draft)}
-      </main>
-      <div class="${noticeClass(view, snapshot.board)}" role="status" aria-label="Notifications" aria-live="polite" aria-atomic="true">${renderNotice(view, snapshot.board)}</div>
-    </div>
-  `;
-
-  for (const details of appRoot.querySelectorAll<HTMLDetailsElement>("details[data-disclosure]")) {
-    if (view.disclosures.has(details.dataset.disclosure!)) details.open = view.disclosures.get(details.dataset.disclosure!)!;
+function readFieldChange(target: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): FieldChange | undefined {
+  const action = target.dataset.action;
+  const argumentId = target.dataset.argumentId;
+  if (action === "title") return { action: "title", value: target.value };
+  if (action === "planning-context" && (target.dataset.field === "audience" || target.dataset.field === "intendedOutcome")) {
+    return { action: "planning-context", field: target.dataset.field, value: target.value };
   }
-  void view.preview.sync();
-  if (hasStarted(snapshot.board)) preloadDiagramRenderer({ idle: true });
+  if (action === "scqa" && target instanceof HTMLTextAreaElement) {
+    return { action: "scqa", field: target.dataset.field as keyof ArgumentBoard["scqa"], value: target.value };
+  }
+  if (action === "argument-text" && argumentId && target instanceof HTMLTextAreaElement) {
+    return { action: "argument-text", argumentId, value: target.value };
+  }
+  if (action === "mode-change" && argumentId && target instanceof HTMLInputElement) {
+    return { action: "mode-change", argumentId, value: target.value as SupportMode };
+  }
+  if (action === "reasoning-note" && argumentId) {
+    return {
+      action: "reasoning-note",
+      argumentId,
+      field: target.dataset.field as "connection" | "assumptions" | "objection" | "weakensClaim",
+      value: target.value,
+    };
+  }
+}
+
+function renderDraftControls(draft: { enabled: boolean; status: string; conflict: boolean }): string {
+  return `<label class="autosave-label"><input id="autosave" type="checkbox" data-action="autosave" ${draft.enabled ? "checked" : ""}> Save draft in this browser</label>
+    <span class="save-status" role="status">${escapeHtml(draft.status)}</span>
+    ${draft.conflict ? conflictActions : ""}`;
 }
 
 function renderWorkspaceHeader(canUndo: boolean, canRedo: boolean, label: WritingLabel | undefined): string {
@@ -147,7 +649,6 @@ function renderWorkspaceHeader(canUndo: boolean, canRedo: boolean, label: Writin
 
 function renderTopbar(board: ArgumentBoard): string {
   const usedCount = usedFactCount(board);
-
   return `
     <header class="topbar" aria-label="Argument board status">
       <div class="title-group">
@@ -185,49 +686,17 @@ function renderStageNavigation(stage: WorkflowStage): string {
   `;
 }
 
-function renderStage(
-  board: ArgumentBoard,
-  stage: WorkflowStage,
-  issues: ReturnType<ArgumentBoardSession["snapshot"]>["issues"],
-  view: ViewState,
-): string {
-  if (stage === "gather") {
-    return view.facts.renderLibrary(board);
-  }
-
-  if (stage === "construct") {
-    return renderConstructStage(board, issues, view.facts);
-  }
-
-  const { action, icon, label } = commandDeskActions.copyMermaid;
-  const waiting = view.writing.view().waiting;
-  return `
-    <section id="stage-panel-preview" class="workflow-stage review-stage" role="tabpanel" aria-labelledby="stage-tab-preview">
-      <h2 id="stage-heading-preview" class="stage-title" tabindex="-1">Review</h2>
-      ${waiting ? renderExportWaiting(waiting) : ""}
-      ${renderReviewChecks(issues, hasStarted(board))}
-      ${view.preview.render(board, `<button type="button" class="copy-mermaid" data-action="${action}">${renderIcon(icon)}${label}</button>`)}
-      ${renderReviewReasoning(board)}
-    </section>
-  `;
-}
-
-/** Whether the author has begun; before then, structural checks would only list every empty field. */
-function hasStarted(board: ArgumentBoard): boolean {
-  return hasOutlineContent(board) || board.gatheredFacts.length > 0;
-}
-
 function renderConstructStage(
   board: ArgumentBoard,
   issues: ReturnType<ArgumentBoardSession["snapshot"]>["issues"],
-  facts: GatheredFactEditing,
+  facts: ReturnType<typeof createGatheredFactEditing>,
 ): string {
   return `
     <section id="stage-panel-construct" class="workflow-stage" role="tabpanel" aria-labelledby="stage-tab-construct">
       <h2 id="stage-heading-construct" class="stage-title" tabindex="-1">Construct Argument</h2>
       <div class="starting-guidance">${renderStartingGuidance(board)}</div>
       <div class="construction-layout"><div class="construction-editor">
-      ${renderChecklist(board, issues)}
+      <aside class="checklist" aria-label="Review checklist">${renderChecklistContent(board, issues)}</aside>
       <section class="scqa-grid" aria-label="Argument frame">
         ${renderTextPanel(board, "question", "What question must this answer?", "Question", facts)}
         ${renderTextPanel(board, "answer", "What is your tentative claim or main answer?", "Answer", facts)}
@@ -264,11 +733,11 @@ function renderConstructStage(
           ${board.supportingArguments.map((argument, index) => renderArgument(board, argument, index, facts)).join("") || '<p class="empty-arguments">No supporting reasons yet. Add one to explain why someone should accept your Answer.</p>'}
         </div>
       </section>
-      </div><aside class="construction-outline" aria-label="Live argument outline"><h3>Argument outline</h3><div class="construction-outline-content">${renderStartingOutline(board)}</div></aside></div>
+      </div><aside class="construction-outline" aria-label="Live argument outline"><h3>Argument outline</h3><div class="construction-outline-content">${renderCompactOutline(board)}</div></aside></div>
       <dialog id="outline-panel" class="outline-panel" aria-labelledby="outline-panel-heading">
         <div class="section-heading"><h2 id="outline-panel-heading">Argument outline</h2><button type="button" data-action="close-outline">Close outline</button></div>
         <p class="verification-note">Read-only. Return to writing to make changes.</p>
-        <div class="construction-outline-content">${renderStartingOutline(board)}</div>
+        <div class="construction-outline-content">${renderCompactOutline(board)}</div>
       </dialog>
     </section>
   `;
@@ -302,16 +771,12 @@ function renderStartingGuidance(board: ArgumentBoard): string {
   }[suggestStartingStep(board)];
 }
 
-function renderStartingOutline(board: ArgumentBoard): string {
-  return hasOutlineContent(board) ? renderCompactOutline(board) : "<p>Your outline will take shape as you write.</p>";
-}
-
 function renderTextPanel(
   board: ArgumentBoard,
   field: keyof ArgumentBoard["scqa"],
   label: string,
   term: string,
-  facts: GatheredFactEditing,
+  facts: ReturnType<typeof createGatheredFactEditing>,
 ): string {
   const slot = board.scqa[field];
   const destinationId = field === "situation" || field === "complication" ? field : undefined;
@@ -334,7 +799,7 @@ function renderArgument(
   board: ArgumentBoard,
   argument: ArgumentBoard["supportingArguments"][number],
   index: number,
-  facts: GatheredFactEditing,
+  facts: ReturnType<typeof createGatheredFactEditing>,
 ): string {
   return `
     <article class="argument-card">
@@ -373,379 +838,6 @@ function renderModeControl(argumentId: string, mode: SupportMode): string {
   `;
 }
 
-function renderChecklist(board: ArgumentBoard, issues: ReturnType<ArgumentBoardSession["snapshot"]>["issues"]): string {
-  return `<aside class="checklist" aria-label="Review checklist">${renderChecklistContent(board, issues)}</aside>`;
-}
-
-function renderChecklistContent(board: ArgumentBoard, issues: ReturnType<ArgumentBoardSession["snapshot"]>["issues"]): string {
-  // An untouched board has nothing to check yet; listing every empty field reads as a reprimand.
-  if (!hasStarted(board))
-    return '<div class="checks-row checks-idle"><span class="checks-title">Structural checks</span><span class="checks-count">Appear as you write</span><span class="checks-note">They find missing parts, not weak reasoning.</span></div>';
-  return `
-      ${
-        issues.length === 0
-          ? '<div class="checks-row checks-ok"><span class="checks-title">Structural checks</span><span class="checks-count">No structural gaps</span><span class="checks-note">Checks find missing parts, not weak reasoning.</span></div>'
-          : `<details data-disclosure="readiness"><summary class="checks-row"><span class="checks-title">Structural checks</span><span class="checks-count">${issues.length} gap${issues.length === 1 ? "" : "s"} to fill</span></summary>
-      <p class="checks-note">Checks find missing parts whenever you are ready. They do not assess your reasoning.</p><ul>
-        ${issues
-          .map(
-            (issue) => `
-                    <li>
-                      <button type="button" class="issue-link" data-action="open-issue" data-target-id="${escapeAttr(issue.targetId)}">${escapeHtml(issue.message)}</button>
-                      ${issue.fieldMessages?.map((message) => `<span>${escapeHtml(message)}</span>`).join("") ?? ""}
-                    </li>
-                  `,
-          )
-          .join("")}
-      </ul></details>`
-      }
-  `;
-}
-
-function handleChange(
-  appRoot: HTMLDivElement,
-  session: ArgumentBoardSession,
-  target: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
-  refresh = true,
-) {
-  const action = target.dataset.action;
-  const dispatch = (command: Parameters<ArgumentBoardSession["dispatch"]>[0]) => session.dispatch(command, refresh ? undefined : target.id);
-  const argumentId = target.dataset.argumentId;
-
-  if (action === "title") {
-    dispatch({ type: "update-title", title: target.value.replace(/\s*\n+\s*/g, " ") });
-  } else if (action === "planning-context" && (target.dataset.field === "audience" || target.dataset.field === "intendedOutcome")) {
-    dispatch({ type: "update-planning-context", field: target.dataset.field, text: target.value });
-  } else if (action === "scqa" && target instanceof HTMLTextAreaElement) {
-    dispatch({
-      type: "update-scqa",
-      field: target.dataset.field as keyof ArgumentBoard["scqa"],
-      text: target.value,
-    });
-  } else if (action === "argument-text" && argumentId && target instanceof HTMLTextAreaElement) {
-    dispatch({ type: "update-supporting-argument", argumentId, changes: { text: target.value } });
-  } else if (action === "mode-change" && argumentId && target instanceof HTMLInputElement) {
-    dispatch({
-      type: "update-supporting-argument",
-      argumentId,
-      changes: { mode: target.value as SupportMode },
-    });
-  } else if (action === "reasoning-note" && argumentId) {
-    const field = target.dataset.field as "connection" | "assumptions" | "objection" | "weakensClaim";
-    dispatch({ type: "update-supporting-argument", argumentId, changes: { [field]: target.value } });
-  } else {
-    return;
-  }
-
-  if (refresh) rerender(appRoot, session);
-}
-
-export type ActionData = Readonly<Record<string, string | undefined>>;
-
-interface ActionContext {
-  appRoot: HTMLDivElement;
-  session: ArgumentBoardSession;
-  view: ViewState;
-  data: ActionData;
-}
-
-const direction = (data: ActionData) => (data.direction === "up" ? "up" : "down");
-
-/** UI commands by `data-action` name. Buttons and keyboard shortcuts both dispatch through here. */
-const actions: Record<string, (context: ActionContext) => void | Promise<void>> = {
-  "review-writing": ({ appRoot, session }) => {
-    sendWriting(appRoot, { type: "review-now" });
-    leaveStage(appRoot, session, "preview");
-    renderAndFocus(appRoot, session, "stage-heading-preview");
-  },
-  "export-draft": (context) => chooseWritingLabel(context, "draft"),
-  "continue-writing": (context) => chooseWritingLabel(context, "reviewed"),
-  "cancel-writing": ({ appRoot, session }) => {
-    const { settled } = sendWriting(appRoot, { type: "cancel-export" });
-    render(appRoot, session);
-    if (settled) focusWritingMenu(appRoot);
-  },
-  "toggle-draft-label": ({ appRoot, session }) => {
-    sendWriting(appRoot, { type: "toggle-draft-label" });
-    rerender(appRoot, session);
-  },
-  "load-example": async ({ appRoot, session, view }) => {
-    const result = await replaceBoard(session, JSON.stringify(createExampleBoard()), {
-      title: "Replace this board with the worked example?",
-      message: "Your current board will be replaced. You can undo this.",
-      confirmLabel: "Use worked example",
-    });
-    if (!result?.ok) return;
-    resetWritingReview(view);
-    view.facts.resetSearch();
-    session.setStage("construct");
-    renderAndFocus(appRoot, session, "stage-heading-construct");
-  },
-  "preview-mode": ({ appRoot, session, view, data }) => {
-    view.preview.setMode(data.mode === "outline" ? "outline" : "diagram");
-    rerender(appRoot, session);
-  },
-  zoom: ({ view, data }) => view.preview.zoom(data.zoom === "fit" ? "fit" : data.zoom === "in" ? "in" : "out"),
-  "download-writing": ({ appRoot, session, data }) =>
-    requestWritingAction(appRoot, session, data.format === "markdown" ? "markdown" : "text"),
-  print: ({ appRoot, session }) => requestWritingAction(appRoot, session, "print"),
-  "copy-outline": ({ appRoot, session }) => requestWritingAction(appRoot, session, "copy-outline"),
-  "copy-mermaid": ({ appRoot, session }) => void copyOutput(appRoot, session.copyMermaid(), "Mermaid"),
-  "keep-this-draft": ({ appRoot, session, view }) => {
-    view.draft.setEnabled(true);
-    rerender(appRoot, session);
-  },
-  "load-other-draft": async ({ appRoot, session, view }) => {
-    const question = {
-      title: "Load the other tab's draft?",
-      message: "The board in this tab will be replaced. You can undo this replacement.",
-      confirmLabel: "Load other draft",
-    };
-    if (session.hasTouchedContent() && !(await confirmAction(question))) return;
-    if (view.draft.loadOther(() => true)) {
-      resetWritingReview(view);
-      rerender(appRoot, session);
-    }
-  },
-  "focus-framing": ({ appRoot, data }) => appRoot.querySelector<HTMLElement>(`#${data.targetId}`)?.focus(),
-  stage: ({ appRoot, session, data }) => switchStage(appRoot, session, data.stage as WorkflowStage),
-  "add-fact": ({ appRoot, session, view }) => {
-    const board = session.dispatch({ type: "create-gathered-fact" });
-    view.facts.beginFact(board.gatheredFacts.at(-1)!.id);
-    focusCanonicalFact(appRoot, session, board.gatheredFacts.at(-1)!.id);
-  },
-  "move-library-fact": ({ appRoot, session, data }) => {
-    if (!data.factId) return;
-    session.dispatch({ type: "move-gathered-fact", factId: data.factId, direction: direction(data) });
-    focusCanonicalFact(appRoot, session, data.factId);
-  },
-  "another-fact-source": ({ appRoot, session, view, data: { factId } }) => {
-    if (!factId || !session.snapshot().board.gatheredFacts.some((fact) => fact.id === factId)) return;
-    const board = session.dispatch({ type: "reuse-fact-source", factId });
-    view.facts.beginFact(board.gatheredFacts.at(-1)!.id);
-    focusCanonicalFact(appRoot, session, board.gatheredFacts.at(-1)!.id);
-  },
-  "delete-fact": async ({ appRoot, session, data: { factId } }) => {
-    if (factId) await deleteFact(appRoot, session, factId);
-  },
-  "add-argument": ({ appRoot, session }) => {
-    const board = session.dispatch({ type: "add-supporting-argument" });
-    renderAndFocus(appRoot, session, `argument-text-${safeDomId(board.supportingArguments.at(-1)!.id)}`);
-  },
-  "move-argument": ({ appRoot, session, data }) => {
-    if (!data.argumentId) return;
-    session.dispatch({ type: "move-supporting-argument", argumentId: data.argumentId, direction: direction(data) });
-    renderAndFocus(appRoot, session, `argument-text-${safeDomId(data.argumentId)}`);
-  },
-  "duplicate-argument": ({ appRoot, session, data: { argumentId } }) => {
-    if (!argumentId) return;
-    const beforeIds = new Set(session.snapshot().board.supportingArguments.map(({ id }) => id));
-    const board = session.dispatch({ type: "duplicate-supporting-argument", argumentId });
-    const copy = board.supportingArguments.find(({ id }) => !beforeIds.has(id));
-    renderAndFocus(appRoot, session, copy ? `argument-text-${safeDomId(copy.id)}` : undefined);
-  },
-  "delete-argument": ({ appRoot, session, data: { argumentId } }) => {
-    if (!argumentId) return;
-    const index = session.snapshot().board.supportingArguments.findIndex(({ id }) => id === argumentId);
-    session.dispatch({ type: "delete-supporting-argument", argumentId });
-    offerUndo(appRoot, session, `Supporting Argument ${index + 1} deleted.`, "deletion", `argument-text-${safeDomId(argumentId)}`);
-    renderAndFocus(appRoot, session, "supporting-arguments");
-  },
-  "attach-fact": ({ appRoot, session, data: { factId, destinationId } }) => {
-    if (!factId || !destinationId) return;
-    session.dispatch({ type: "attach-fact", destinationId, factId });
-    render(appRoot, session);
-    document.getElementById(`attachment-picker-${safeDomId(destinationId)}`)?.focus();
-  },
-  "create-fact-here": ({ appRoot, session, view, data: { destinationId } }) => {
-    if (!destinationId) return;
-    const board = session.dispatch({ type: "create-gathered-fact", destinationId });
-    const newFact = board.gatheredFacts.at(-1)!;
-    view.facts.beginFact(newFact.id);
-    view.disclosures.set(`destination-${destinationId}`, true);
-    renderAndFocus(appRoot, session, `attached-${safeDomId(destinationId)}-${safeDomId(newFact.id)}-text`);
-  },
-  "focus-attached-fact": ({ data }) => document.getElementById(data.focusId ?? "")?.focus(),
-  "open-fact": ({ appRoot, session, data: { factId } }) => {
-    if (factId) focusCanonicalFact(appRoot, session, factId);
-  },
-  "move-attached-fact": ({ appRoot, session, data }) => {
-    const { factId, destinationId } = data;
-    if (!factId || !destinationId) return;
-    session.dispatch({ type: "move-attached-fact", destinationId, factId, direction: direction(data) });
-    renderAndFocus(appRoot, session, `attached-${safeDomId(destinationId)}-${safeDomId(factId)}-text`);
-  },
-  "detach-fact": ({ appRoot, session, data: { factId, destinationId } }) => {
-    if (!factId || !destinationId) return;
-    const label = destinationLabel(session.snapshot().board, destinationId);
-    session.dispatch({ type: "detach-fact", destinationId, factId });
-    offerUndo(appRoot, session, `Fact removed from ${label}.`, "removal", `attached-${safeDomId(destinationId)}-${safeDomId(factId)}-text`);
-    renderAndFocus(appRoot, session, "stage-heading-construct");
-  },
-  "open-issue": ({ appRoot, session, data }) => openIssue(appRoot, session, data.targetId ?? ""),
-  download: ({ session }) => downloadFile(session.exportFile()),
-  clear: ({ appRoot, session }) => clearBoard(appRoot, session),
-  undo: ({ appRoot, session }) => {
-    session.undo();
-    render(appRoot, session);
-  },
-  redo: ({ appRoot, session }) => {
-    session.redo();
-    render(appRoot, session);
-  },
-  "undo-notice": ({ appRoot, session, view }) => {
-    const undo = view.notice?.undo;
-    if (!undo || undo.board !== session.snapshot().board) return;
-    session.undo();
-    view.notice = { message: "Restored.", request: Symbol() };
-    renderAndFocus(appRoot, session, undo.focusId);
-  },
-  "show-shortcuts": () => showShortcuts(keyboardShortcuts()),
-};
-
-function handleAction(appRoot: HTMLDivElement, session: ArgumentBoardSession, action: string, data: ActionData = {}) {
-  void actions[action]?.({ appRoot, session, view: views.get(appRoot)!, data });
-}
-
-function chooseWritingLabel({ appRoot, session }: ActionContext, label: "draft" | "reviewed") {
-  const { perform } = sendWriting(appRoot, { type: "choose-label", label });
-  if (!perform) return;
-  render(appRoot, session);
-  focusWritingMenu(appRoot);
-  performWritingAction(appRoot, session, perform);
-}
-
-function resetWritingReview(view: ViewState) {
-  view.writing.send({ type: "reset" });
-  view.positions.reset();
-}
-
-function sendWriting(appRoot: HTMLDivElement, event: WritingGateEvent) {
-  return views.get(appRoot)!.writing.send(event);
-}
-
-/** Move to another stage, holding the author's place in the one they leave so coming back resumes it. */
-function leaveStage(appRoot: HTMLDivElement, session: ArgumentBoardSession, stage: WorkflowStage) {
-  const from = session.snapshot().stage;
-  if (from !== stage) views.get(appRoot)!.positions.hold(from);
-  session.setStage(stage);
-}
-
-/**
- * Show a stage where the author left it: the same control, caret and scroll. A control that no longer
- * exists, such as a next-step button that has since changed, keeps only the scroll and focuses the heading.
- */
-function switchStage(appRoot: HTMLDivElement, session: ArgumentBoardSession, stage: WorkflowStage) {
-  sendWriting(appRoot, { type: "leave" });
-  const { positions } = views.get(appRoot)!;
-  const from = session.snapshot().stage;
-  leaveStage(appRoot, session, stage);
-  const position = from === stage ? undefined : positions.release(stage);
-  render(appRoot, session);
-  const heading = document.getElementById(`stage-heading-${stage}`);
-  if (position?.id && document.getElementById(position.id)) positions.restore(position, heading);
-  else if (position) {
-    heading?.focus({ preventScroll: true });
-    window.scrollTo(position.x, position.y);
-  } else positions.focus(`stage-heading-${stage}`);
-}
-
-function requestWritingAction(appRoot: HTMLDivElement, session: ArgumentBoardSession, action: WritingAction) {
-  const { perform } = sendWriting(appRoot, { type: "request-export", action });
-  if (perform) performWritingAction(appRoot, session, perform);
-  else renderAndFocus(appRoot, session, "writing-invitation-heading");
-}
-
-function performWritingAction(
-  appRoot: HTMLDivElement,
-  session: ArgumentBoardSession,
-  { action, draft }: { action: WritingAction; draft: boolean },
-) {
-  if (action === "copy-outline") void copyOutput(appRoot, session.copyOutline({ draft }), "Outline");
-  else if (action === "print") {
-    appRoot.querySelector(".print-document")!.outerHTML = renderPrintDocument(session.snapshot().board, draft);
-    window.print();
-  } else downloadFile(session.exportWriting(action, { draft }));
-}
-
-function focusWritingMenu(appRoot: HTMLDivElement) {
-  appRoot.querySelector<HTMLElement>("#writing-menu-toggle")?.focus();
-}
-
-async function copyOutput(appRoot: HTMLDivElement, contents: string, label: "Outline" | "Mermaid") {
-  const view = views.get(appRoot)!;
-  const request = Symbol();
-  const update = (message: string) => setNotice(appRoot, { message, request });
-  update(`Copying ${label.toLowerCase()}…`);
-  try {
-    await navigator.clipboard.writeText(contents);
-    if (view.notice?.request === request) update(`${label} copied.`);
-  } catch {
-    if (view.notice?.request === request) update(`Could not copy ${label.toLowerCase()}. Try Copy ${label} again.`);
-  }
-}
-
-async function deleteFact(appRoot: HTMLDivElement, session: ArgumentBoardSession, factId: string) {
-  const impact = factDeletionImpact(session.snapshot().board, factId);
-  if (!impact) return;
-  const usage = new Intl.ListFormat("en").format(impact.usage);
-  if (
-    usage &&
-    !(await confirmAction({
-      title: "Delete this fact?",
-      message: `It will be removed from ${usage}. You can undo this.`,
-      confirmLabel: "Delete fact",
-      danger: true,
-    }))
-  )
-    return;
-
-  const nextFocus = impact.nextFocusFactId;
-  session.dispatch({ type: "delete-gathered-fact", factId });
-  offerUndo(
-    appRoot,
-    session,
-    usage ? `Fact deleted and removed from ${usage}.` : "Fact deleted.",
-    "deletion",
-    `fact-${safeDomId(factId)}-text`,
-  );
-  renderAndFocus(appRoot, session, nextFocus ? `fact-${safeDomId(nextFocus)}-text` : "add-fact");
-}
-
-function openIssue(appRoot: HTMLDivElement, session: ArgumentBoardSession, targetId: string) {
-  sendWriting(appRoot, { type: "leave" });
-  const board = session.snapshot().board;
-  if (board.gatheredFacts.some((fact) => fact.id === targetId)) {
-    focusCanonicalFact(appRoot, session, targetId);
-    return;
-  }
-
-  leaveStage(appRoot, session, "construct");
-  const focusId =
-    targetId === "supporting-arguments"
-      ? "supporting-arguments"
-      : board.supportingArguments.some((argument) => argument.id === targetId)
-        ? `argument-text-${safeDomId(targetId)}`
-        : `scqa-${targetId}`;
-  renderAndFocus(appRoot, session, focusId);
-}
-
-function focusCanonicalFact(appRoot: HTMLDivElement, session: ArgumentBoardSession, factId: string) {
-  const view = views.get(appRoot)!;
-  view.facts.resetSearch();
-  leaveStage(appRoot, session, "gather");
-  renderAndFocus(appRoot, session, `fact-${safeDomId(factId)}-text`);
-}
-
-function renderAndFocus(appRoot: HTMLDivElement, session: ArgumentBoardSession, focusId?: string) {
-  render(appRoot, session);
-  views.get(appRoot)!.positions.focus(focusId);
-}
-
-function rerender(appRoot: HTMLDivElement, session: ArgumentBoardSession) {
-  views.get(appRoot)!.positions.rerender(() => render(appRoot, session));
-}
-
 function downloadFile(file: { contents: string; mimeType: string; name: string }) {
   const blob = new Blob([file.contents], { type: file.mimeType });
   const url = URL.createObjectURL(blob);
@@ -756,120 +848,20 @@ function downloadFile(file: { contents: string; mimeType: string; name: string }
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function openBoardFile(appRoot: HTMLDivElement, session: ArgumentBoardSession, file: File) {
-  const result = await replaceBoard(session, await file.text(), {
-    title: "Replace this board?",
-    message: "Download it first if you want to keep it. You can undo this replacement.",
-    confirmLabel: "Open board",
-  });
-  if (!result) {
-    return;
-  }
-
-  if (!result.ok) {
-    setNotice(appRoot, { message: `Could not open ${file.name}. ${result.message}`, request: Symbol(), tone: "error" });
-    return;
-  }
-
-  resetWritingReview(views.get(appRoot)!);
-  session.setStage("gather");
-  renderAndFocus(appRoot, session, "stage-heading-gather");
-}
-
-async function clearBoard(appRoot: HTMLDivElement, session: ArgumentBoardSession) {
-  if (
-    session.hasTouchedContent() &&
-    !(await confirmAction({
-      title: "Clear this board?",
-      message: "Download it first if you want to keep it. You can undo clearing.",
-      confirmLabel: "Clear board",
-      danger: true,
-    }))
-  ) {
-    return;
-  }
-
-  session.clear();
-  resetWritingReview(views.get(appRoot)!);
-  offerUndo(appRoot, session, "Board cleared.", "clearing", "board-title");
-  views.get(appRoot)!.disclosures.set("readiness", false);
-  const checklist = appRoot.querySelector<HTMLDetailsElement>('details[data-disclosure="readiness"]');
-  if (checklist) checklist.open = false;
-  session.setStage("construct");
-  renderAndFocus(appRoot, session, "stage-heading-construct");
-}
-
-const workflowStages: Array<{ id: WorkflowStage; label: string }> = [
-  { id: "construct", label: "Construct Argument" },
-  { id: "gather", label: "Gather Facts" },
-  { id: "preview", label: "Review" },
-];
-
-export function stageForShortcut(digit: number): WorkflowStage | undefined {
-  return workflowStages[digit - 1]?.id;
-}
-
-function keyboardShortcuts(): Array<[keys: string, description: string]> {
-  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
-  return [
-    [`${mod}+S`, "Download editable board"],
-    [`${mod}+Z`, "Undo board change (outside text fields)"],
-    [`${mod}+Shift+Z|Ctrl+Y`, "Redo board change (outside text fields)"],
-    ...workflowStages.map(({ label }, index): [string, string] => [`Alt+${index + 1}`, `Go to ${label}`]),
-    ["←|→|Home|End", "Move between workflow tabs"],
-    ["Esc", "Close a menu, fact picker, or dialog"],
-    ["?", "Show keyboard shortcuts"],
-  ];
-}
-
 function syncDocumentTitle(board: ArgumentBoard) {
   const title = board.title.trim();
   document.title = title ? `${title} · Argument Maker` : "Argument Maker";
 }
 
-async function replaceBoard(session: ArgumentBoardSession, contents: string, question: ConfirmOptions) {
-  const parsed = parseExportFile(contents);
-  if (!parsed.ok) return parsed;
-  if (session.hasTouchedContent() && !(await confirmAction(question))) return undefined;
-  return session.importFile(contents, () => true);
-}
-
-/** An undo offer is only valid while the board is exactly as the deletion left it. */
-function currentNotice(view: ViewState, board: ArgumentBoard): Notice | undefined {
-  if (view.notice?.undo && view.notice.undo.board !== board) view.notice = undefined;
-  return view.notice;
-}
-
-function renderNotice(view: ViewState, board: ArgumentBoard): string {
-  const notice = currentNotice(view, board);
+function renderNotice(notice: Notice | undefined): string {
   const undo = notice?.undo
     ? `<button type="button" id="notice-undo" data-action="undo-notice">Undo<span class="sr-only"> ${escapeHtml(notice.undo.label)}</span></button>`
     : "";
   return `<span>${escapeHtml(notice?.message ?? "")}</span>${undo}`;
 }
 
-function noticeClass(view: ViewState, board: ArgumentBoard): string {
-  return currentNotice(view, board)?.tone === "error" ? "notice notice-error" : "notice";
-}
-
-function syncNotice(appRoot: HTMLDivElement, board: ArgumentBoard) {
-  const region = appRoot.querySelector<HTMLElement>(".notice");
-  if (!region) return;
-  const view = views.get(appRoot)!;
-  const markup = renderNotice(view, board);
-  region.className = noticeClass(view, board);
-  // Leave unchanged content alone so a focused Undo button keeps focus.
-  if (region.innerHTML !== markup) region.innerHTML = markup;
-}
-
-function setNotice(appRoot: HTMLDivElement, notice: Notice) {
-  const view = views.get(appRoot)!;
-  view.notice = notice;
-  syncNotice(appRoot, view.draft.session.snapshot().board);
-}
-
-function offerUndo(appRoot: HTMLDivElement, session: ArgumentBoardSession, message: string, label: string, focusId: string) {
-  views.get(appRoot)!.notice = { message, request: Symbol(), undo: { board: session.snapshot().board, focusId, label } };
+function noticeClass(notice: Notice | undefined): string {
+  return notice?.tone === "error" ? "notice notice-error" : "notice";
 }
 
 function renderIconButton(options: IconButtonOptions): string {
@@ -914,28 +906,4 @@ function renderIcon(icon: IconName): string {
 
 function renderCommandButton(control: CommandDeskActionControl, attrs?: string): string {
   return renderIconButton({ ...control, attrs });
-}
-
-/** Update the regions that summarize the board while an editor inside them keeps focus. */
-function refreshEditingState(appRoot: HTMLDivElement, session: ArgumentBoardSession) {
-  const { board, issues } = session.snapshot();
-  syncDocumentTitle(board);
-  syncNotice(appRoot, board);
-  // The live regions below belong to Construct Argument; elsewhere, searching a large page for them costs every keystroke.
-  const construct = appRoot.querySelector("#stage-panel-construct");
-  if (!construct) return;
-  for (const section of ["context", "planning"] as const) {
-    replaceRegion(construct.querySelector(`[data-framing-summary="${section}"]`), renderFramingSummary(board, section));
-  }
-  for (const outline of construct.querySelectorAll(".construction-outline-content")) replaceRegion(outline, renderStartingOutline(board));
-  // The next-step strip sits above the editor; changing it mid-typing would push the field being typed in.
-  if (!isTyping()) replaceRegion(construct.querySelector(".starting-guidance"), renderStartingGuidance(board));
-  replaceRegion(construct.querySelector(".checklist"), renderChecklistContent(board, issues));
-  for (const field of ["question", "answer", "situation", "complication"] as const) {
-    const message = appRoot.querySelector<HTMLElement>(`#scqa-${field}-guidance`);
-    if (message) {
-      message.textContent = narrativeGuidance(board, field);
-      message.hidden = !message.textContent;
-    }
-  }
 }

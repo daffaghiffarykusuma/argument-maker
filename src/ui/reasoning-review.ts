@@ -1,13 +1,13 @@
 import type { ArgumentBoard } from "../board/argument-board";
+import { hasStarted } from "../board/construction-guidance";
 import type { ReviewIssue } from "../board/review";
-import { renderReasoningPrompts } from "./enhancement-view";
-import { escapeAttr, escapeHtml } from "./html";
+import { escapeAttr, escapeHtml, safeDomId } from "./html";
 import type { WritingAction } from "./writing-review-gate";
 
 /**
- * The Review tab's own sections. Review is one place: the same Structural checks
- * Construct Argument summarises, the argument read as a whole, and the optional
- * Reasoning review prompts.
+ * Pure views for Review, Structural checks, Reasoning notes, and the Writing
+ * review gate. Construct Argument and Review both draw Structural checks and
+ * Reasoning notes through this module.
  */
 
 const actionLabels: Record<WritingAction, string> = {
@@ -16,6 +16,42 @@ const actionLabels: Record<WritingAction, string> = {
   text: "Text",
   print: "Print / PDF",
 };
+
+const reasoningFields = [
+  ["connection", "How does this reason support your answer?"],
+  ["assumptions", "What are you assuming?"],
+  ["objection", "What might someone object to?"],
+  ["weakensClaim", "What evidence would weaken this claim?"],
+] as const;
+
+function renderIssueItems(issues: ReviewIssue[], detailTag: "span" | "p"): string {
+  return `<ul>${issues
+    .map(
+      (issue) =>
+        `<li><button type="button" class="issue-link" data-action="open-issue" data-target-id="${escapeAttr(issue.targetId)}">${escapeHtml(issue.message)}</button>${issue.fieldMessages?.map((message) => `<${detailTag}>${escapeHtml(message)}</${detailTag}>`).join("") ?? ""}</li>`,
+    )
+    .join("")}</ul>`;
+}
+
+export function renderReasoningPrompts(argument: ArgumentBoard["supportingArguments"][number], expanded = false): string {
+  const content = `<p>These notes help you review your reasoning. They do not verify accuracy. Consider an important objection and what could change your conclusion.</p>${reasoningFields.map(([field, label]) => `<label for="reasoning-${safeDomId(argument.id)}-${field}">${label}<textarea id="reasoning-${safeDomId(argument.id)}-${field}" data-action="reasoning-note" data-argument-id="${escapeAttr(argument.id)}" data-field="${field}" rows="2">${escapeHtml(argument[field] ?? "")}</textarea></label>`).join("")}`;
+  return expanded
+    ? `<div class="reasoning-prompts">${content}</div>`
+    : `<details class="reasoning-prompts" data-disclosure="reasoning-${escapeAttr(argument.id)}"><summary>Challenge this reason <span>optional</span></summary>${content}</details>`;
+}
+
+/** Compact Structural checks bar shown inside Construct Argument. */
+export function renderChecklistContent(board: ArgumentBoard, issues: ReviewIssue[]): string {
+  // An untouched board has nothing to check yet; listing every empty field reads as a reprimand.
+  if (!hasStarted(board)) {
+    return '<div class="checks-row checks-idle"><span class="checks-title">Structural checks</span><span class="checks-count">Appear as you write</span><span class="checks-note">They find missing parts, not weak reasoning.</span></div>';
+  }
+  if (issues.length === 0) {
+    return '<div class="checks-row checks-ok"><span class="checks-title">Structural checks</span><span class="checks-count">No structural gaps</span><span class="checks-note">Checks find missing parts, not weak reasoning.</span></div>';
+  }
+  return `<details data-disclosure="readiness"><summary class="checks-row"><span class="checks-title">Structural checks</span><span class="checks-count">${issues.length} gap${issues.length === 1 ? "" : "s"} to fill</span></summary>
+      <p class="checks-note">Checks find missing parts whenever you are ready. They do not assess your reasoning.</p>${renderIssueItems(issues, "span")}</details>`;
+}
 
 /** Shown while an export waits for the author to finish reviewing; it stays in reach as they scroll. */
 export function renderExportWaiting(action: WritingAction): string {
@@ -29,7 +65,7 @@ export function renderReviewChecks(issues: ReviewIssue[], started: boolean): str
   const content = !started
     ? '<p class="review-idle">Checks appear as you write.</p>'
     : issues.length
-      ? `<ul>${issues.map((issue) => `<li><button type="button" class="issue-link" data-action="open-issue" data-target-id="${escapeAttr(issue.targetId)}">${escapeHtml(issue.message)}</button>${issue.fieldMessages?.map((message) => `<p>${escapeHtml(message)}</p>`).join("") ?? ""}</li>`).join("")}</ul>`
+      ? renderIssueItems(issues, "p")
       : '<p class="review-clear">No structural gaps. You decide whether the reasoning is convincing.</p>';
   return `<section class="review-section review-checks" aria-labelledby="review-structure-heading">
     <h3 id="review-structure-heading">Structural checks</h3>
@@ -61,6 +97,18 @@ export function renderReviewReasoning(board: ArgumentBoard): string {
     </article>
     ${board.supportingArguments.map((argument, index) => `<article class="argument-card"><h4>Supporting Argument ${index + 1}</h4><p>${escapeHtml(argument.text.trim() || "Reason not written yet")}</p>${renderReasoningPrompts(argument, true)}</article>`).join("") || "<p>No Supporting Arguments yet. Add a reason in Construct Argument.</p>"}
   </section>`;
+}
+
+export function renderReviewStage(board: ArgumentBoard, issues: ReviewIssue[], previewHtml: string, waiting?: WritingAction): string {
+  return `
+    <section id="stage-panel-preview" class="workflow-stage review-stage" role="tabpanel" aria-labelledby="stage-tab-preview">
+      <h2 id="stage-heading-preview" class="stage-title" tabindex="-1">Review</h2>
+      ${waiting ? renderExportWaiting(waiting) : ""}
+      ${renderReviewChecks(issues, hasStarted(board))}
+      ${previewHtml}
+      ${renderReviewReasoning(board)}
+    </section>
+  `;
 }
 
 export function renderWritingInvitation(): string {

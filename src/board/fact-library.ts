@@ -42,6 +42,13 @@ export function usedFactCount(board: ArgumentBoard): number {
   return board.gatheredFacts.filter((fact) => factUsageLabels(board, fact.id).length > 0).length;
 }
 
+/** Whether an Evidence-backed Supporting Argument still lacks at least one complete Gathered Fact. */
+export function destinationNeedsCompleteFact(board: ArgumentBoard, destinationId: FactDestinationId): boolean {
+  const argument = board.supportingArguments.find((item) => item.id === destinationId);
+  if (argument?.mode !== "evidence-backed") return false;
+  return !readFactAttachments(board, destinationId).attachedFacts.some(isGatheredFactComplete);
+}
+
 /** Where a fact sits in the library and how far a change to it reaches. */
 export function describeFact(board: ArgumentBoard, fact: GatheredFact) {
   const incomplete = factCompleteness(fact);

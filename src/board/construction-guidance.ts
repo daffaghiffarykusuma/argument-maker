@@ -30,3 +30,8 @@ export function narrativeGuidance(board: ArgumentBoard, field: keyof ArgumentBoa
 export function hasOutlineContent(board: ArgumentBoard): boolean {
   return Object.values(board.scqa).some((slot) => slot.text.trim()) || board.supportingArguments.some((argument) => argument.text.trim());
 }
+
+/** Whether the author has begun; before then, Structural checks would only list every empty field. */
+export function hasStarted(board: ArgumentBoard): boolean {
+  return hasOutlineContent(board) || board.gatheredFacts.length > 0;
+}

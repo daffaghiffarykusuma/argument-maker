@@ -11,16 +11,26 @@ import {
   attachmentAvailability,
   attachmentCandidates,
   describeFact,
+  destinationNeedsCompleteFact,
   filterFacts,
   incompleteGuidance,
   type FactFilter,
 } from "../board/fact-library";
+import type { DisclosureStore } from "./editing-position";
 import { escapeAttr, escapeHtml, safeDomId } from "./html";
 
 type Editor = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-type Disclosures = ReadonlyMap<string, boolean>;
 type EditorKind = "library" | "attached";
 type FactState = ReturnType<typeof factState>;
+
+export type FactFocusTarget =
+  | { kind: "fact"; factId: string }
+  | { kind: "add-fact" }
+  | { kind: "attached-fact"; destinationId: FactDestinationId; factId: string; openDestination?: boolean }
+  | { kind: "attachment-picker"; destinationId: FactDestinationId };
+
+export type FactInteractionOutcome = "ignored" | "handled" | "picker-opened" | "edited" | "edited-rerender" | "fact-blur";
+
 // The ids a fact editor gives its controls, after the editor's prefix.
 const editorIdSuffixes = new Set([
   "type",
@@ -33,13 +43,18 @@ const editorIdSuffixes = new Set([
   "sourceDate",
   "quotation",
 ]);
+
 interface FactSearch {
   query: string;
   filter: FactFilter;
 }
 
-/** Keeps fact fields, their shared editors and filtered cards in sync without replacing the active editor. */
-export function createGatheredFactEditing(root: HTMLDivElement, session: ArgumentBoardSession, disclosures: Map<string, boolean>) {
+/**
+ * Owns Gathered Fact and Fact Attachment rendering, lazy editor/picker hydration,
+ * DOM ID conventions, picker/search interactions, and per-fact partial DOM refresh
+ * without replacing the active editor.
+ */
+export function createGatheredFactEditing(root: HTMLDivElement, session: ArgumentBoardSession, disclosures: DisclosureStore) {
   const search: FactSearch = { query: "", filter: "all" };
   const untouchedFacts = new Set<string>();
 
@@ -56,9 +71,7 @@ export function createGatheredFactEditing(root: HTMLDivElement, session: Argumen
       const visibleIds = new Set(visible.map((fact) => fact.id));
       for (const [id, card] of cards) {
         if (visibleIds.has(id)) continue;
-        for (const details of card.querySelectorAll<HTMLDetailsElement>("details[data-disclosure]")) {
-          disclosures.set(details.dataset.disclosure!, details.open);
-        }
+        disclosures.capture(card);
         card.remove();
       }
       let previous: HTMLElement | undefined;
@@ -68,9 +81,7 @@ export function createGatheredFactEditing(root: HTMLDivElement, session: Argumen
           const template = document.createElement("template");
           template.innerHTML = renderFactCard(board, fact, disclosures, untouchedFacts.has(fact.id));
           card = template.content.firstElementChild as HTMLElement;
-          for (const details of card.querySelectorAll<HTMLDetailsElement>("details[data-disclosure]")) {
-            details.open = disclosures.get(details.dataset.disclosure!) ?? details.open;
-          }
+          disclosures.restore(card);
           library.insertBefore(card, previous ? previous.nextSibling : library.firstChild);
         }
         previous = card;
@@ -127,14 +138,46 @@ export function createGatheredFactEditing(root: HTMLDivElement, session: Argumen
       "beforeend",
       renderEditorFields(kind, fact, editor.dataset.prefix!, factState(fact, untouchedFacts.has(fact.id))),
     );
-    for (const details of editor.querySelectorAll<HTMLDetailsElement>("details[data-disclosure]")) {
-      details.open = disclosures.get(details.dataset.disclosure!) ?? details.open;
-    }
+    disclosures.restore(editor);
   }
 
   function refreshPicker(board: ArgumentBoard, picker: HTMLElement) {
     const query = picker.querySelector<HTMLInputElement>("input")?.value ?? "";
     picker.querySelector(".attachment-results")!.innerHTML = renderAttachmentResults(board, picker.dataset.destinationId!, query);
+  }
+
+  function editFactField(target: Editor): boolean {
+    const field = factField(target);
+    const factId = target.dataset.factId;
+    if (!field || !factId) return false;
+    untouchedFacts.delete(factId);
+    const board = session.dispatch(
+      { type: "update-gathered-fact", factId, changes: { [field]: target.value } },
+      target instanceof HTMLSelectElement ? undefined : target.id,
+    );
+    const fact = board.gatheredFacts.find((item) => item.id === factId);
+    if (fact) refreshFact(fact);
+    reconcile(board);
+    return true;
+  }
+
+  function filterControl(target: Editor): boolean {
+    if (target.dataset.action === "attachment-search") {
+      refreshPicker(session.snapshot().board, target.closest<HTMLElement>(".attachment-picker")!);
+      return true;
+    }
+    if (target.dataset.action === "fact-search" && target instanceof HTMLInputElement) search.query = target.value;
+    else if (target.dataset.action === "fact-filter" && target instanceof HTMLSelectElement) search.filter = target.value as FactFilter;
+    else return false;
+    reconcile(session.snapshot().board, false);
+    return true;
+  }
+
+  function finishInteraction(target: Editor) {
+    const factId = target.dataset.factId;
+    if (!factField(target) || !factId || !untouchedFacts.delete(factId)) return;
+    const fact = session.snapshot().board.gatheredFacts.find((item) => item.id === factId);
+    if (fact) refreshFact(fact);
   }
 
   return {
@@ -147,43 +190,19 @@ export function createGatheredFactEditing(root: HTMLDivElement, session: Argumen
     beginFact(factId: string) {
       untouchedFacts.add(factId);
     },
-    finishInteraction(target: Editor) {
-      const factId = target.dataset.factId;
-      if (!factField(target) || !factId || !untouchedFacts.delete(factId)) return;
-      const fact = session.snapshot().board.gatheredFacts.find((fact) => fact.id === factId);
-      if (fact) refreshFact(fact);
-    },
-    edit(target: Editor): boolean {
-      const field = factField(target);
-      const factId = target.dataset.factId;
-      if (!field || !factId) return false;
-      untouchedFacts.delete(factId);
-      const board = session.dispatch(
-        { type: "update-gathered-fact", factId, changes: { [field]: target.value } },
-        target instanceof HTMLSelectElement ? undefined : target.id,
-      );
-      const fact = board.gatheredFacts.find((fact) => fact.id === factId);
-      if (fact) refreshFact(fact);
-      reconcile(board);
-      return true;
-    },
-    filter(target: Editor): boolean {
-      if (target.dataset.action === "attachment-search") {
-        refreshPicker(session.snapshot().board, target.closest<HTMLElement>(".attachment-picker")!);
-        return true;
+    /** Resolve a semantic fact/attachment focus target into the internal DOM ID owned by this module. */
+    resolveFocusId(target: FactFocusTarget): string {
+      switch (target.kind) {
+        case "fact":
+          return `fact-${safeDomId(target.factId)}-text`;
+        case "add-fact":
+          return "add-fact";
+        case "attached-fact":
+          if (target.openDestination) disclosures.set(`destination-${target.destinationId}`, true);
+          return `attached-${safeDomId(target.destinationId)}-${safeDomId(target.factId)}-text`;
+        case "attachment-picker":
+          return `attachment-picker-${safeDomId(target.destinationId)}`;
       }
-      if (target.dataset.action === "fact-search" && target instanceof HTMLInputElement) search.query = target.value;
-      else if (target.dataset.action === "fact-filter" && target instanceof HTMLSelectElement) search.filter = target.value as FactFilter;
-      else return false;
-      reconcile(session.snapshot().board, false);
-      return true;
-    },
-    reconcile() {
-      reconcile(session.snapshot().board);
-    },
-    /** Give a closed editor its fields as it opens. */
-    openEditor(editor: HTMLDetailsElement) {
-      if (editor.dataset.lazy) openEditor(editor);
     },
     /** Find a control by id, first adding the fields of the closed editor that would hold it. */
     reveal(id: string): HTMLElement | null {
@@ -196,13 +215,99 @@ export function createGatheredFactEditing(root: HTMLDivElement, session: Argumen
       }
       return null;
     },
-    /** Fill a picker as it opens; closed pickers stay empty so a board with many facts and destinations keeps a small DOM. */
-    openPicker(picker: HTMLDetailsElement) {
-      refreshPicker(session.snapshot().board, picker);
+    /** Handle DOM events targeting fact editors, library search/filter controls, and attachment pickers. */
+    handleEvent(event: Event): FactInteractionOutcome {
+      const target = event.target;
+      if (event.type === "toggle") {
+        if (target instanceof HTMLDetailsElement && target.open) {
+          if (target.matches(".fact-editor") && target.dataset.lazy) {
+            openEditor(target);
+            return "handled";
+          }
+          if (target.matches(".attachment-picker")) {
+            refreshPicker(session.snapshot().board, target);
+            target.querySelector<HTMLInputElement>("input")?.focus();
+            return "picker-opened";
+          }
+        }
+        return "ignored";
+      }
+
+      if (event.type === "click" && target instanceof Element) {
+        // Add a closed fact editor's fields before the browser opens it, so it never paints empty.
+        const editor = target.closest("summary")?.parentElement;
+        if (editor instanceof HTMLDetailsElement && editor.matches(".fact-editor") && !editor.open && editor.dataset.lazy) {
+          openEditor(editor);
+        }
+        const button = target.closest<HTMLButtonElement>("button[data-action]");
+        const action = button?.dataset.action;
+        if (action === "close-fact-picker" || action === "clear-attachment-search" || action === "show-attached-fact") {
+          const picker = button!.closest<HTMLDetailsElement>(".attachment-picker")!;
+          if (action === "clear-attachment-search") {
+            const searchInput = picker.querySelector<HTMLInputElement>("input")!;
+            searchInput.value = "";
+            filterControl(searchInput);
+            searchInput.focus();
+          } else {
+            picker.open = false;
+            if (action === "show-attached-fact") {
+              const attachment = picker
+                .closest(".destination-facts")!
+                .querySelector<HTMLElement>(`.attached-fact[data-fact-id="${CSS.escape(button!.dataset.factId!)}"]`)!;
+              attachment.querySelector<HTMLElement>("summary")?.focus();
+            } else picker.querySelector<HTMLElement>("summary")?.focus();
+          }
+          return "handled";
+        }
+        return "ignored";
+      }
+
+      if (event.type === "keydown" && event instanceof KeyboardEvent && target instanceof HTMLElement) {
+        const picker = target.closest<HTMLDetailsElement>(".attachment-picker");
+        if (event.key === "Escape" && picker?.open) {
+          event.preventDefault();
+          picker.open = false;
+          picker.querySelector<HTMLElement>("summary")?.focus();
+          return "handled";
+        }
+        return "ignored";
+      }
+
+      if (event.type === "input" && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+        if (filterControl(target)) return "handled";
+        if (target.type === "checkbox" || target.type === "radio" || target.type === "file") return "ignored";
+        return editFactField(target) ? "edited" : "ignored";
+      }
+
+      if (event.type === "change" && target instanceof HTMLSelectElement) {
+        if (filterControl(target)) return "handled";
+        if (factField(target) && target.dataset.factId) {
+          session.finishEdit();
+          editFactField(target);
+          return "edited-rerender";
+        }
+        return "ignored";
+      }
+
+      if (event.type === "focusout" && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+        const action = target.dataset.action;
+        if (action === "attachment-search" || action === "fact-search") return "handled";
+        if (target.dataset.factId && factField(target)) {
+          finishInteraction(target);
+          return "fact-blur";
+        }
+        return "ignored";
+      }
+
+      return "ignored";
     },
-    resetSearch() {
+    reconcile() {
+      reconcile(session.snapshot().board);
+    },
+    reset(scope: "search" | "all" = "all") {
       search.query = "";
       search.filter = "all";
+      if (scope === "all") untouchedFacts.clear();
     },
   };
 }
@@ -246,7 +351,12 @@ function renderFactFeedback(state: ReturnType<typeof factState>): string {
     : "";
 }
 
-function renderGatherStage(board: ArgumentBoard, view: FactSearch, untouchedFacts: ReadonlySet<string>, disclosures: Disclosures): string {
+function renderGatherStage(
+  board: ArgumentBoard,
+  view: FactSearch,
+  untouchedFacts: ReadonlySet<string>,
+  disclosures: DisclosureStore,
+): string {
   return `
     <section id="stage-panel-gather" class="workflow-stage" role="tabpanel" aria-labelledby="stage-tab-gather">
       <h2 id="stage-heading-gather" class="stage-title" tabindex="-1">Gather Facts</h2>
@@ -270,7 +380,7 @@ function renderGatherStage(board: ArgumentBoard, view: FactSearch, untouchedFact
   `;
 }
 
-function renderFactCard(board: ArgumentBoard, fact: GatheredFact, disclosures: Disclosures, untouched = false): string {
+function renderFactCard(board: ArgumentBoard, fact: GatheredFact, disclosures: DisclosureStore, untouched = false): string {
   const { number, usage } = describeFact(board, fact);
   const state = factState(fact, untouched);
   const prefix = `fact-${safeDomId(fact.id)}`;
@@ -309,7 +419,7 @@ function renderDestinationFacts(
   board: ArgumentBoard,
   destinationId: FactDestinationId,
   untouchedFacts: ReadonlySet<string>,
-  disclosures: Disclosures,
+  disclosures: DisclosureStore,
 ): string {
   const { attachedFacts: facts, label } = readFactAttachments(board, destinationId);
   const availability = attachmentAvailability(board, destinationId);
@@ -355,10 +465,7 @@ function renderDestinationFacts(
 /** The count on a destination's disclosure. An Evidence-backed reason without a complete fact says so where the author works, not only in the checks. */
 function renderAttachedCount(board: ArgumentBoard, destinationId: FactDestinationId): string {
   const { attachedFacts: facts } = readFactAttachments(board, destinationId);
-  const needsEvidence =
-    board.supportingArguments.find((argument) => argument.id === destinationId)?.mode === "evidence-backed" &&
-    !facts.some((fact) => factCompleteness(fact).length === 0);
-  if (needsEvidence)
+  if (destinationNeedsCompleteFact(board, destinationId))
     return `<span class="attached-count needs-fact">${facts.length ? `${facts.length} attached, none complete` : "Needs a complete fact"}</span>`;
   return `<span class="attached-count${facts.length ? "" : " is-empty"}">${facts.length} attached</span>`;
 }
@@ -390,7 +497,7 @@ function renderAttachedFact(
   fact: GatheredFact,
   index: number,
   count: number,
-  disclosures: Disclosures,
+  disclosures: DisclosureStore,
   untouched = false,
 ): string {
   const { usage } = describeFact(board, fact);

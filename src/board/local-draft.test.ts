@@ -115,7 +115,7 @@ test("typing debounces for 250 ms, publishes status and navigation can flush syn
   expect(storage.writes).toBe(writes);
 });
 
-test.each(["undo", "import", "clear"] as const)("a pending save reads the current session after %s", (change) => {
+test.each(["undo", "import", "clear"] as const)("a pending save reads the current session after %s", async (change) => {
   const { clock, draft, edit, storedBoard } = setup();
   edit("Saved board");
   draft.setEnabled(true);
@@ -123,7 +123,7 @@ test.each(["undo", "import", "clear"] as const)("a pending save reads the curren
   draft.scheduleSave();
   if (change === "undo") draft.session.undo();
   else if (change === "clear") draft.session.clear();
-  else draft.session.importFile(JSON.stringify(createExampleBoard()), () => true);
+  else await draft.session.importFile(JSON.stringify(createExampleBoard()), () => true);
   clock.advance(250);
   expect(storedBoard()).toEqual(draft.session.snapshot().board);
   expect(draft.snapshot().hasUnsavedChanges).toBe(false);
@@ -157,21 +157,21 @@ test.each(["event", "save-time check"])("conflicts detected by %s block pending 
   expect(storedBoard().title).toBe("Saving resumed");
 });
 
-test("loading another draft can be cancelled, then accepted without a write, and undone in the same stage", () => {
+test("loading another draft can be cancelled, then accepted without a write, and undone in the same stage", async () => {
   const { clock, draft, edit, storage, storedBoard } = setup();
   draft.setEnabled(true);
   const other = createLocalDraft({ storage });
   edit("Keep until accepted");
   draft.session.setStage("construct");
   draft.scheduleSave();
-  other.session.importFile(JSON.stringify(createExampleBoard()), () => true);
+  await other.session.importFile(JSON.stringify(createExampleBoard()), () => true);
   other.flush();
   draft.storageChanged(localDraftKey);
   const before = draft.session.snapshot().board;
   const writes = storage.writes;
   let confirmations = 0;
   expect(
-    draft.loadOther(() => {
+    await draft.loadOther(async () => {
       confirmations += 1;
       return false;
     }),
@@ -184,7 +184,7 @@ test("loading another draft can be cancelled, then accepted without a write, and
   expect(storage.writes).toBe(writes);
 
   expect(
-    draft.loadOther(() => {
+    await draft.loadOther(async () => {
       confirmations += 1;
       return true;
     }),
@@ -202,47 +202,54 @@ test("loading another draft can be cancelled, then accepted without a write, and
   expect(storedBoard()).toEqual(before);
 });
 
-test("another write during replacement confirmation is detected before trusting the accepted draft", () => {
+test("another write during async replacement confirmation is detected before trusting the accepted draft", async () => {
   const { draft, edit, storage, storedBoard } = setup();
   edit("Local board");
   draft.setEnabled(true);
   storage.setItem(localDraftKey, JSON.stringify({ ...createExampleBoard(), title: "Chosen snapshot" }));
   draft.storageChanged(localDraftKey);
-  expect(
-    draft.loadOther(() => {
-      storage.setItem(localDraftKey, JSON.stringify({ ...createExampleBoard(), title: "Later revision" }));
-      return true;
-    }),
-  ).toBe(true);
+  let resolveConfirm!: (accepted: boolean) => void;
+  const loading = draft.loadOther(
+    () =>
+      new Promise<boolean>((resolve) => {
+        resolveConfirm = resolve;
+      }),
+  );
+  storage.setItem(localDraftKey, JSON.stringify({ ...createExampleBoard(), title: "Later revision" }));
+  resolveConfirm(true);
+  expect(await loading).toBe(true);
   expect(draft.session.snapshot().board.title).toBe("Chosen snapshot");
   expect(draft.flush()).toBe(false);
   expect(storedBoard().title).toBe("Later revision");
   expect(draft.snapshot()).toMatchObject({ conflict: true, hasUnsavedChanges: true });
 });
 
-test.each(["missing", "corrupt", "unavailable"])("a recovery with %s storage keeps the current board and its failure status", (failure) => {
-  const { clock, draft, edit, storage } = setup();
-  edit("Current board");
-  draft.setEnabled(true);
-  edit("Pending edit");
-  draft.scheduleSave();
-  const before = draft.session.snapshot().board;
-  if (failure === "missing") storage.removeItem(localDraftKey);
-  else if (failure === "corrupt") storage.setItem(localDraftKey, "{bad");
-  else storage.failRead = true;
-  expect(
-    draft.loadOther(() => {
-      throw new Error("Invalid drafts must not ask for replacement");
-    }),
-  ).toBe(false);
-  expect(draft.session.snapshot().board).toBe(before);
-  expect(draft.snapshot()).toMatchObject({ enabled: true, conflict: true, hasUnsavedChanges: true });
-  expect(draft.snapshot().status).toContain("No readable draft found");
-  draft.scheduleSave();
-  clock.advance(1000);
-  draft.flush();
-  expect(draft.snapshot().status).toContain("No readable draft found");
-});
+test.each(["missing", "corrupt", "unavailable"])(
+  "a recovery with %s storage keeps the current board and its failure status",
+  async (failure) => {
+    const { clock, draft, edit, storage } = setup();
+    edit("Current board");
+    draft.setEnabled(true);
+    edit("Pending edit");
+    draft.scheduleSave();
+    const before = draft.session.snapshot().board;
+    if (failure === "missing") storage.removeItem(localDraftKey);
+    else if (failure === "corrupt") storage.setItem(localDraftKey, "{bad");
+    else storage.failRead = true;
+    expect(
+      await draft.loadOther(async () => {
+        throw new Error("Invalid drafts must not ask for replacement");
+      }),
+    ).toBe(false);
+    expect(draft.session.snapshot().board).toBe(before);
+    expect(draft.snapshot()).toMatchObject({ enabled: true, conflict: true, hasUnsavedChanges: true });
+    expect(draft.snapshot().status).toContain("No readable draft found");
+    draft.scheduleSave();
+    clock.advance(1000);
+    draft.flush();
+    expect(draft.snapshot().status).toContain("No readable draft found");
+  },
+);
 
 test("failed enabling, saving and removal retain honest save state and can recover", () => {
   const { draft, edit, storage, storedBoard, statuses } = setup();

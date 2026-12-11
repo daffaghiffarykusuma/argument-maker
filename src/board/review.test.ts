@@ -28,6 +28,7 @@ describe("Argument Board review", () => {
         code: "incomplete-attached-fact",
         message: "Complete this fact; it is used in Situation and Supporting Argument 1.",
         targetId: factId,
+        target: { kind: "gathered-fact", factId },
         fieldMessages: ["Add fact text.", "Add an evidence link or descriptive citation."],
       },
     ]);
@@ -46,6 +47,7 @@ describe("Argument Board review", () => {
       code: "needs-complete-fact",
       message: "Attach at least one complete fact to this evidence-backed reason.",
       targetId: argumentId,
+      target: { kind: "supporting-argument", argumentId },
     });
 
     board = applyArgumentBoardCommand(board, {
@@ -82,15 +84,15 @@ describe("Argument Board review", () => {
     ]);
   });
 
-  test("keeps structural SCQA and Supporting Argument guidance", () => {
+  test("keeps structural SCQA and Supporting Argument guidance with typed targets", () => {
     const issues = reviewBoard(createDefaultBoard());
 
-    expect(issues.map((issue) => issue.code)).toEqual([
-      "missing-situation",
-      "missing-complication",
-      "missing-question",
-      "missing-answer",
-      "missing-supporting-argument",
+    expect(issues.map((issue) => [issue.code, issue.target])).toEqual([
+      ["missing-situation", { kind: "scqa", field: "situation" }],
+      ["missing-complication", { kind: "scqa", field: "complication" }],
+      ["missing-question", { kind: "scqa", field: "question" }],
+      ["missing-answer", { kind: "scqa", field: "answer" }],
+      ["missing-supporting-argument", { kind: "supporting-arguments" }],
     ]);
   });
 });

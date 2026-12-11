@@ -56,12 +56,12 @@ export function createArgumentPreview(root: HTMLDivElement, renderDiagram: Diagr
   }
 
   return {
-    render(board: ArgumentBoard, copyButton: string): string {
+    render(board: ArgumentBoard): string {
       const projection = projectArgumentPreview(board);
       source = projection.mermaid;
       // Before anything is written or attached the diagram is only the empty frame, with nothing worth copying.
       const empty = !hasOutlineContent(board) && usedFactCount(board) === 0;
-      return renderPreviewStage(projection, mode, zoom, empty ? "" : copyButton, empty);
+      return renderPreviewStage(projection, mode, zoom, empty);
     },
     async sync(): Promise<void> {
       const currentGeneration = ++generation;
@@ -147,13 +147,10 @@ export function preloadDiagramRenderer({ idle = false } = {}) {
     });
 }
 
-function renderPreviewStage(
-  preview: ReturnType<typeof projectArgumentPreview>,
-  mode: PreviewMode,
-  zoom: number,
-  copyButton: string,
-  empty: boolean,
-): string {
+const copyMermaidButton =
+  '<button type="button" class="copy-mermaid" data-action="copy-mermaid"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="10" height="10" rx="1.5"></rect><path d="M6 14H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v1"></path></svg>Copy Mermaid</button>';
+
+function renderPreviewStage(preview: ReturnType<typeof projectArgumentPreview>, mode: PreviewMode, zoom: number, empty: boolean): string {
   return `
     <section class="review-section preview-view" aria-labelledby="review-read-heading">
       <h3 id="review-read-heading">Your argument</h3>
@@ -163,7 +160,7 @@ function renderPreviewStage(
           <button type="button" id="preview-mode-outline" data-action="preview-mode" data-mode="outline" aria-pressed="${mode === "outline"}">Readable outline</button>
         </div>
         ${renderZoomTools(mode, zoom)}
-        ${copyButton}
+        ${empty ? "" : copyMermaidButton}
       </div>
       ${
         empty

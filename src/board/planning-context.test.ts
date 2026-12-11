@@ -22,14 +22,14 @@ test("planning context edits undo and redo independently without losing the Answ
   expect(session.snapshot().board.scqa.answer.text).toBe("Improve service.");
 });
 
-test.each(["audience", "intendedOutcome"] as const)("%s alone protects work from replacement and unsaved loss", (field) => {
+test.each(["audience", "intendedOutcome"] as const)("%s alone protects work from replacement and unsaved loss", async (field) => {
   const session = createArgumentBoardSession();
   const draft = createLocalDraft({ storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} }, initialSession: session });
   session.dispatch({ type: "update-planning-context", field, text: "Keep this planning note" });
   expect(session.hasTouchedContent()).toBe(true);
   expect(draft.snapshot().hasUnsavedChanges).toBe(true);
   let prompted = false;
-  const result = session.importFile(createArgumentBoardSession().exportFile().contents, () => {
+  const result = await session.importFile(createArgumentBoardSession().exportFile().contents, () => {
     prompted = true;
     return false;
   });
@@ -38,7 +38,7 @@ test.each(["audience", "intendedOutcome"] as const)("%s alone protects work from
   expect(session.snapshot().board[field]).toBe("Keep this planning note");
 });
 
-test.each(["audience", "intendedOutcome"] as const)("malformed %s imports preserve the active board and history", (field) => {
+test.each(["audience", "intendedOutcome"] as const)("malformed %s imports preserve the active board and history", async (field) => {
   const session = createArgumentBoardSession();
   session.dispatch({ type: "update-planning-context", field: "audience", text: "Current audience" });
   const active = session.snapshot().board;
@@ -46,9 +46,11 @@ test.each(["audience", "intendedOutcome"] as const)("malformed %s imports preser
     const file = JSON.parse(createArgumentBoardSession().exportFile().contents);
     file[field] = value;
     expect(
-      session.importFile(JSON.stringify(file), () => {
-        throw new Error("Invalid files must not ask to replace work");
-      })?.ok,
+      (
+        await session.importFile(JSON.stringify(file), () => {
+          throw new Error("Invalid files must not ask to replace work");
+        })
+      )?.ok,
     ).toBe(false);
     expect(session.snapshot().board).toBe(active);
   }
@@ -56,7 +58,7 @@ test.each(["audience", "intendedOutcome"] as const)("malformed %s imports preser
   expect(session.snapshot().board.audience).toBeUndefined();
 });
 
-test("planning context survives board files and opt-in draft restore while staying outside writing", () => {
+test("planning context survives board files and opt-in draft restore while staying outside writing", async () => {
   const session = createArgumentBoardSession(createExampleBoard());
   const originalIssues = session.snapshot().issues;
   session.dispatch({ type: "update-planning-context", field: "audience", text: "Private audience" });
@@ -77,7 +79,7 @@ test("planning context survives board files and opt-in draft restore while stayi
   const restored = createLocalDraft({ storage });
   expect(restored.session.snapshot().board).toEqual(session.snapshot().board);
   const imported = createArgumentBoardSession();
-  expect(imported.importFile(session.exportFile().contents, () => true)?.ok).toBe(true);
+  expect((await imported.importFile(session.exportFile().contents, () => true))?.ok).toBe(true);
   expect(imported.snapshot().board).toEqual(session.snapshot().board);
   expect(imported.snapshot().issues).toEqual(originalIssues);
   for (const output of [
@@ -90,6 +92,6 @@ test("planning context survives board files and opt-in draft restore while stayi
     expect(output).not.toContain("Private intended outcome");
   }
   const oldBoard = createExampleBoard();
-  expect(imported.importFile(JSON.stringify(oldBoard), () => true)?.ok).toBe(true);
+  expect((await imported.importFile(JSON.stringify(oldBoard), () => true))?.ok).toBe(true);
   expect(imported.snapshot().issues).toEqual(originalIssues);
 });

@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
 import { createArgumentBoardSession } from "./argument-board-session";
-import { attachmentAvailability, attachmentCandidates, describeFact, factDeletionImpact, usedFactCount } from "./fact-library";
-import { hasOutlineContent, narrativeGuidance, suggestStartingStep } from "./construction-guidance";
+import {
+  attachmentAvailability,
+  attachmentCandidates,
+  describeFact,
+  destinationNeedsCompleteFact,
+  factDeletionImpact,
+  usedFactCount,
+} from "./fact-library";
+import { hasOutlineContent, hasStarted, narrativeGuidance, suggestStartingStep } from "./construction-guidance";
 
 function sessionWithFacts() {
   const session = createArgumentBoardSession();
@@ -98,14 +105,27 @@ test("starting guidance moves from framing to gathering, reasoning and preview",
   const session = createArgumentBoardSession();
   expect(suggestStartingStep(session.snapshot().board)).toBe("frame");
   expect(hasOutlineContent(session.snapshot().board)).toBe(false);
+  expect(hasStarted(session.snapshot().board)).toBe(false);
   session.dispatch({ type: "update-scqa", field: "question", text: "What should change?" });
   expect(suggestStartingStep(session.snapshot().board)).toBe("gather");
   expect(hasOutlineContent(session.snapshot().board)).toBe(true);
+  expect(hasStarted(session.snapshot().board)).toBe(true);
   session.dispatch({ type: "create-gathered-fact" });
   expect(suggestStartingStep(session.snapshot().board)).toBe("reason");
   const argumentId = session.snapshot().board.supportingArguments[0]!.id;
   session.dispatch({ type: "update-supporting-argument", argumentId, changes: { text: "Because" } });
   expect(suggestStartingStep(session.snapshot().board)).toBe("preview");
+});
+
+test("destinationNeedsCompleteFact reports Evidence-backed reasons lacking a complete fact", () => {
+  const session = sessionWithFacts();
+  const argumentId = session.snapshot().board.supportingArguments[0]!.id;
+  expect(destinationNeedsCompleteFact(session.snapshot().board, "situation")).toBe(false);
+  expect(destinationNeedsCompleteFact(session.snapshot().board, argumentId)).toBe(false);
+  session.dispatch({ type: "update-supporting-argument", argumentId, changes: { mode: "evidence-backed" } });
+  expect(destinationNeedsCompleteFact(session.snapshot().board, argumentId)).toBe(true);
+  session.dispatch({ type: "attach-fact", destinationId: argumentId, factId: "fact-1" });
+  expect(destinationNeedsCompleteFact(session.snapshot().board, argumentId)).toBe(false);
 });
 
 test("narrative guidance appears only for a visited, empty field", () => {

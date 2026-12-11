@@ -65,9 +65,9 @@ test("writing exports reuse citation numbers, preserve source metadata, and mark
   expect(output.contents).toContain("\\<img src=x\\>");
 });
 
-test("Copy Outline retains support modes and citations without adding reasoning notes", () => {
+test("Copy Outline retains support modes and citations without adding reasoning notes", async () => {
   const session = createArgumentBoardSession();
-  session.importFile(createExportFile(createExampleBoard()).contents, () => true);
+  await session.importFile(createExportFile(createExampleBoard()).contents, () => true);
   session.dispatch({ type: "add-supporting-argument" });
   session.dispatch({
     type: "update-supporting-argument",

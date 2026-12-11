@@ -1,12 +1,5 @@
-import {
-  factCompleteness,
-  factUsageLabels,
-  isGatheredFactComplete,
-  readFactAttachments,
-  type ArgumentBoard,
-  type FactIncompleteReason,
-  type SupportingArgument,
-} from "./argument-board";
+import { factCompleteness, factUsageLabels, type ArgumentBoard, type SupportingArgument } from "./argument-board";
+import { destinationNeedsCompleteFact, incompleteGuidance } from "./fact-library";
 
 export type ReviewIssueCode =
   | "missing-situation"
@@ -18,10 +11,17 @@ export type ReviewIssueCode =
   | "needs-complete-fact"
   | "incomplete-attached-fact";
 
+export type ReviewIssueTarget =
+  | { kind: "scqa"; field: keyof ArgumentBoard["scqa"] }
+  | { kind: "supporting-arguments" }
+  | { kind: "supporting-argument"; argumentId: string }
+  | { kind: "gathered-fact"; factId: string };
+
 export interface ReviewIssue {
   code: ReviewIssueCode;
   message: string;
   targetId: string;
+  target: ReviewIssueTarget;
   fieldMessages?: string[];
 }
 
@@ -38,21 +38,19 @@ export function reviewBoard(board: ArgumentBoard): ReviewIssue[] {
       code: "missing-supporting-argument",
       message: "Add at least one reason someone should believe the answer.",
       targetId: "supporting-arguments",
+      target: { kind: "supporting-arguments" },
     });
   }
 
   for (const argument of board.supportingArguments) {
     addTouchedEmptyIssue(issues, argument);
 
-    if (
-      argument.mode === "evidence-backed" &&
-      hasText(argument.text) &&
-      !readFactAttachments(board, argument.id).attachedFacts.some(isGatheredFactComplete)
-    ) {
+    if (hasText(argument.text) && destinationNeedsCompleteFact(board, argument.id)) {
       issues.push({
         code: "needs-complete-fact",
         message: "Attach at least one complete fact to this evidence-backed reason.",
         targetId: argument.id,
+        target: { kind: "supporting-argument", argumentId: argument.id },
       });
     }
   }
@@ -69,7 +67,8 @@ export function reviewBoard(board: ArgumentBoard): ReviewIssue[] {
       code: "incomplete-attached-fact",
       message: `Complete this fact; it is used in ${new Intl.ListFormat("en").format(usageLabels)}.`,
       targetId: fact.id,
-      fieldMessages: incompleteReasons.map(fieldMessage),
+      target: { kind: "gathered-fact", factId: fact.id },
+      fieldMessages: incompleteReasons.map(incompleteGuidance),
     });
   }
 
@@ -85,7 +84,7 @@ function addMissingScqaIssue(
 ) {
   const slot = board.scqa[field];
   if (!hasText(slot.text)) {
-    issues.push({ code, message, targetId: slot.id });
+    issues.push({ code, message, targetId: slot.id, target: { kind: "scqa", field } });
   }
 }
 
@@ -95,18 +94,9 @@ function addTouchedEmptyIssue(issues: ReviewIssue[], item: SupportingArgument) {
       code: "empty-touched-item",
       message: "Remove this item or add content.",
       targetId: item.id,
+      target: { kind: "supporting-argument", argumentId: item.id },
     });
   }
-}
-
-function fieldMessage(reason: FactIncompleteReason): string {
-  const messages: Record<FactIncompleteReason, string> = {
-    "needs-text": "Add fact text.",
-    "needs-link": "Add an evidence link or descriptive citation.",
-    "invalid-link": "Use a valid http:// or https:// evidence link.",
-  };
-
-  return messages[reason];
 }
 
 function hasText(value: string): boolean {
