@@ -1,60 +1,15 @@
 import {
   factCompleteness,
+  indexFacts,
   isValidEvidenceLink,
-  readFactAttachments,
+  memoBy,
   type ArgumentBoard,
   type DataType,
   type FactIncompleteReason,
   type GatheredFact,
-  type SupportingArgument,
 } from "./argument-board";
 
-export interface ArgumentPreviewProjection {
-  chain: ArgumentPreviewChainItem[];
-  arguments: ArgumentPreviewArgument[];
-  evidenceGroups: ArgumentPreviewEvidenceGroup[];
-  mermaid: string;
-  /** Reading order with numbered sources, shared by the readable outline, print, review and Writing exports. */
-  writing: WritingDocument;
-}
-
-export interface WritingSection {
-  label: string;
-  text: string;
-  supportMode?: string;
-  facts: Array<{ text: string; citation: number; markers: string[] }>;
-  notes: Array<{ label: string; text: string }>;
-}
-
-export interface WritingDocument {
-  title: string;
-  sections: WritingSection[];
-  /** One entry per canonical Gathered Fact, numbered by first placement. */
-  sources: Array<GatheredFact & Pick<ArgumentPreviewFact, "sourceReferenceStatus" | "formattedDataType"> & { citation: number }>;
-}
-
-export interface ArgumentPreviewChainItem {
-  id: string;
-  label: string;
-  text: string;
-  facts: ArgumentPreviewFact[];
-}
-
-export interface ArgumentPreviewArgument {
-  id: string;
-  label: string;
-  text: string;
-  supportMode: string;
-  facts: ArgumentPreviewFact[];
-}
-
-export interface ArgumentPreviewEvidenceGroup {
-  id: string;
-  label: string;
-  facts: ArgumentPreviewFact[];
-}
-
-export interface ArgumentPreviewFact {
+export type ArgumentPreviewFact = {
   id: string;
   text: string;
   label: string;
@@ -64,219 +19,195 @@ export interface ArgumentPreviewFact {
   dataType: DataType;
   formattedDataType: string;
   markers: string[];
-}
+};
+export type ArgumentPreviewChainItem = { id: string; label: string; text: string; facts: ArgumentPreviewFact[] };
+export type ArgumentPreviewArgument = ArgumentPreviewChainItem & { supportMode: string };
+export type ArgumentPreviewEvidenceGroup = { id: string; label: string; facts: ArgumentPreviewFact[] };
+export type WritingSection = {
+  label: string;
+  text: string;
+  supportMode?: string;
+  facts: Array<{ text: string; citation: number; markers: string[] }>;
+  notes: Array<{ label: string; text: string }>;
+};
+export type WritingDocument = {
+  title: string;
+  sections: WritingSection[];
+  sources: Array<GatheredFact & Pick<ArgumentPreviewFact, "sourceReferenceStatus" | "formattedDataType"> & { citation: number }>;
+};
+export type ArgumentPreviewProjection = {
+  chain: ArgumentPreviewChainItem[];
+  arguments: ArgumentPreviewArgument[];
+  evidenceGroups: ArgumentPreviewEvidenceGroup[];
+  mermaid: string;
+  writing: WritingDocument;
+};
+
+const reasonMarkers: Record<FactIncompleteReason, string> = {
+  "needs-text": "[Needs fact text]",
+  "needs-link": "[Needs evidence link or descriptive citation]",
+  "invalid-link": "[Invalid evidence link]",
+};
+const dataTypeLabels: Record<DataType, string> = {
+  "": "Unspecified",
+  fact: "Fact",
+  observation: "Observation",
+  example: "Example",
+  estimate: "Estimate",
+};
+const noteFields = [
+  ["connection", "How this supports the answer"],
+  ["assumptions", "Assumptions"],
+  ["objection", "Possible objection"],
+  ["weakensClaim", "What would weaken the claim"],
+] as const;
+const reservedMermaidIds = "end graph flowchart subgraph direction style classdef class click linkstyle call href default".split(" ");
+const factCache = new WeakMap<object, unknown>();
+const projCache = new WeakMap<ArgumentBoard, { key: string; body: ReturnType<typeof projectBody>; proj: ArgumentPreviewProjection }>();
+const bodyCache = new WeakMap<object, unknown>();
+const escapeMermaid = (label: string) => label.replace(/["%<>&#`]|style|classDef/gi, (v) => `#${v.codePointAt(0)};${v.slice(1)}`);
+
+const projectFact = (fact: GatheredFact): ArgumentPreviewFact =>
+  memoBy(factCache, [fact], () => {
+    const markers = factCompleteness(fact).map((r) => reasonMarkers[r]);
+    const text = fact.text.trim();
+    const content = text ? (markers.length ? `${text} ${markers.join(" ")}` : text) : markers.join(" ");
+    const formattedDataType = dataTypeLabels[fact.dataType];
+    const sourceReferenceStatus = isValidEvidenceLink(fact.evidenceLink)
+      ? "valid-link"
+      : fact.evidenceLink.trim()
+        ? "invalid-link"
+        : fact.descriptiveCitation?.trim()
+          ? "citation-only"
+          : "missing";
+    return {
+      id: fact.id,
+      text: fact.text,
+      label: fact.dataType ? `${formattedDataType}: ${content}` : content,
+      evidenceLink: fact.evidenceLink,
+      descriptiveCitation: fact.descriptiveCitation,
+      sourceReferenceStatus,
+      dataType: fact.dataType,
+      formattedDataType,
+      markers,
+    };
+  });
+
+const projectBody = (board: ArgumentBoard) =>
+  memoBy(bodyCache, [board.gatheredFacts, board.supportingArguments, board.scqa.situation.factIds, board.scqa.complication.factIds], () => {
+    const { factsById } = indexFacts(board.gatheredFacts);
+    const forIds = (ids: string[]) => ids.flatMap((id) => (factsById.has(id) ? [projectFact(factsById.get(id)!)] : []));
+    const sitFacts = forIds(board.scqa.situation.factIds);
+    const compFacts = forIds(board.scqa.complication.factIds);
+    const argumentsView: ArgumentPreviewArgument[] = [];
+    const evidenceGroups: ArgumentPreviewEvidenceGroup[] = [];
+    const argSections: WritingSection[] = [];
+    if (sitFacts.length) evidenceGroups.push({ id: "situation", label: "Situation", facts: sitFacts });
+    if (compFacts.length) evidenceGroups.push({ id: "complication", label: "Complication", facts: compFacts });
+
+    const sources: WritingDocument["sources"] = [];
+    const citationById = new Map<string, number>();
+    const cite = (fact: ArgumentPreviewFact) => {
+      let citation = citationById.get(fact.id);
+      if (citation === undefined) {
+        citation = sources.length + 1;
+        citationById.set(fact.id, citation);
+        sources.push({
+          ...factsById.get(fact.id)!,
+          citation,
+          sourceReferenceStatus: fact.sourceReferenceStatus,
+          formattedDataType: fact.formattedDataType,
+        });
+      }
+      return { text: fact.text, citation, markers: fact.markers };
+    };
+    const sitCitations = sitFacts.map(cite);
+    const compCitations = compFacts.map(cite);
+    board.supportingArguments.forEach((a, i) => {
+      if (!a.text.trim() && !a.touched && !a.factIds.length) return;
+      const facts = forIds(a.factIds);
+      const label = `Supporting Argument ${i + 1}`;
+      const supportMode = a.mode === "evidence-backed" ? "Evidence-backed" : "Reasoning / Interpretation";
+      argumentsView.push({ id: a.id, label, text: a.text, supportMode, facts });
+      if (facts.length) evidenceGroups.push({ id: a.id, label, facts });
+      argSections.push({
+        label,
+        text: a.text,
+        supportMode,
+        facts: facts.map(cite),
+        notes: noteFields.flatMap(([f, l]) => (a[f]?.trim() ? [{ label: l, text: a[f]! }] : [])),
+      });
+    });
+
+    const tailLines: string[] = [];
+    const scqa = ["situation", "complication", "question", "answer"];
+    const entityIds = new Map(scqa.map((id) => [id, id]));
+    const usedLower = new Set([...reservedMermaidIds, ...scqa]);
+    const allocate = (raw: string) => {
+      const base = raw.replace(/[^a-zA-Z0-9_]/g, "_");
+      let id = base;
+      for (let suffix = 2; usedLower.has(id.toLowerCase()); suffix++) id = `${base}_${suffix}`;
+      usedLower.add(id.toLowerCase());
+      return id;
+    };
+    const entityId = (id: string) => {
+      let nodeId = entityIds.get(id);
+      if (nodeId === undefined) {
+        nodeId = allocate(id);
+        entityIds.set(id, nodeId);
+      }
+      return nodeId;
+    };
+    const addFacts = (destId: string, facts: ArgumentPreviewFact[]) => {
+      const parent = entityId(destId);
+      facts.forEach((f, i) => {
+        const placement = allocate(`${destId}-fact-${i + 1}-${f.id}`);
+        tailLines.push(`  ${placement}["${escapeMermaid(f.label)}"]`, `  ${parent} --> ${placement}`);
+      });
+    };
+    addFacts("situation", sitFacts);
+    addFacts("complication", compFacts);
+    for (const arg of argumentsView) {
+      tailLines.push(`  ${entityId(arg.id)}["${escapeMermaid(arg.text || arg.label)}"]`, `  answer --> ${entityId(arg.id)}`);
+      addFacts(arg.id, arg.facts);
+    }
+    return {
+      sitFacts,
+      compFacts,
+      argumentsView,
+      evidenceGroups,
+      sources,
+      sitCitations,
+      compCitations,
+      argSections,
+      mermaidTail: tailLines.join("\n"),
+    };
+  });
 
 export function projectArgumentPreview(board: ArgumentBoard): ArgumentPreviewProjection {
-  const chain: ArgumentPreviewChainItem[] = [
-    {
-      id: "situation",
-      label: "Situation",
-      text: board.scqa.situation.text,
-      facts: projectFacts(board, "situation"),
+  const body = projectBody(board);
+  const { situation, complication, question, answer } = board.scqa;
+  const key = `${board.title}\0${situation.text}\0${complication.text}\0${question.text}\0${answer.text}`;
+  const hit = projCache.get(board);
+  if (hit && hit.body === body && hit.key === key) return hit.proj;
+  const header = `flowchart TD\n  situation["${escapeMermaid(situation.text || "Situation")}"]\n  complication["${escapeMermaid(complication.text || "Complication")}"]\n  question["${escapeMermaid(question.text || "Question")}"]\n  answer["${escapeMermaid(answer.text || "Answer")}"]\n  situation --> complication\n  complication --> question\n  question --> answer`;
+  const scqaRows = [
+    ["situation", "Situation", situation.text, body.sitFacts, body.sitCitations],
+    ["complication", "Complication", complication.text, body.compFacts, body.compCitations],
+    ["question", "Question", question.text, [], []],
+    ["answer", "Answer", answer.text, [], []],
+  ] as const;
+  const proj: ArgumentPreviewProjection = {
+    chain: scqaRows.map(([id, label, text, facts]) => ({ id, label, text, facts: [...facts] })),
+    arguments: body.argumentsView,
+    evidenceGroups: body.evidenceGroups,
+    mermaid: body.mermaidTail ? `${header}\n${body.mermaidTail}` : header,
+    writing: {
+      title: board.title.trim() || "Untitled argument",
+      sections: [...scqaRows.map(([, label, text, , facts]) => ({ label, text, facts: [...facts], notes: [] })), ...body.argSections],
+      sources: body.sources,
     },
-    {
-      id: "complication",
-      label: "Complication",
-      text: board.scqa.complication.text,
-      facts: projectFacts(board, "complication"),
-    },
-    { id: "question", label: "Question", text: board.scqa.question.text, facts: [] },
-    { id: "answer", label: "Answer", text: board.scqa.answer.text, facts: [] },
-  ];
-  const active = activeArguments(board);
-  const argumentsView = active.map(({ argument, index }) => ({
-    id: argument.id,
-    label: `Supporting Argument ${index + 1}`,
-    text: argument.text,
-    supportMode: formatSupportMode(argument.mode),
-    facts: projectFacts(board, argument.id),
-  }));
-  const evidenceGroups = [
-    ...chain.filter((item) => item.facts.length > 0).map(({ id, label, facts }) => ({ id, label, facts })),
-    ...argumentsView.filter((argument) => argument.facts.length > 0).map(({ id, label, facts }) => ({ id, label, facts })),
-  ];
-
-  return {
-    chain,
-    arguments: argumentsView,
-    evidenceGroups,
-    mermaid: generateMermaid(chain, argumentsView),
-    writing: projectWriting(
-      board,
-      chain,
-      argumentsView,
-      active.map(({ argument }) => argument),
-    ),
   };
-}
-
-function projectWriting(
-  board: ArgumentBoard,
-  chain: ArgumentPreviewChainItem[],
-  argumentsView: ArgumentPreviewArgument[],
-  activeSupportingArguments: SupportingArgument[],
-): WritingDocument {
-  const factsById = new Map(board.gatheredFacts.map((fact) => [fact.id, fact]));
-  const sources: WritingDocument["sources"] = [];
-  const cite = (fact: ArgumentPreviewFact) => {
-    let source = sources.find(({ id }) => id === fact.id);
-    if (!source) {
-      source = {
-        ...factsById.get(fact.id)!,
-        citation: sources.length + 1,
-        sourceReferenceStatus: fact.sourceReferenceStatus,
-        formattedDataType: fact.formattedDataType,
-      };
-      sources.push(source);
-    }
-    return { text: fact.text, citation: source.citation, markers: fact.markers };
-  };
-  const sections: WritingSection[] = [
-    ...chain.map((item) => ({ label: item.label, text: item.text, facts: item.facts.map(cite), notes: [] })),
-    ...argumentsView.map((item, index) => ({
-      label: item.label,
-      text: item.text,
-      supportMode: item.supportMode,
-      facts: item.facts.map(cite),
-      notes: reasoningNotes(activeSupportingArguments[index]!),
-    })),
-  ];
-  return { title: board.title.trim() || "Untitled argument", sections, sources };
-}
-
-function reasoningNotes(argument: SupportingArgument): WritingSection["notes"] {
-  return [
-    { label: "How this supports the answer", text: argument.connection ?? "" },
-    { label: "Assumptions", text: argument.assumptions ?? "" },
-    { label: "Possible objection", text: argument.objection ?? "" },
-    { label: "What would weaken the claim", text: argument.weakensClaim ?? "" },
-  ].filter(({ text }) => text.trim());
-}
-
-function activeArguments(board: ArgumentBoard): Array<{ argument: SupportingArgument; index: number }> {
-  return board.supportingArguments
-    .map((argument, index) => ({ argument, index }))
-    .filter(({ argument }) => argument.text.trim() || argument.touched || argument.factIds.length > 0);
-}
-
-function projectFacts(board: ArgumentBoard, destinationId: string): ArgumentPreviewFact[] {
-  return readFactAttachments(board, destinationId).attachedFacts.map(projectFact);
-}
-
-function projectFact(fact: GatheredFact): ArgumentPreviewFact {
-  const markers = factCompleteness(fact).map(formatIncompleteReason);
-  const text = fact.text.trim();
-  const labelParts = [text, ...markers].filter(Boolean);
-  const content = labelParts.join(" ");
-  const sourceReferenceStatus = isValidEvidenceLink(fact.evidenceLink)
-    ? "valid-link"
-    : fact.evidenceLink.trim()
-      ? "invalid-link"
-      : fact.descriptiveCitation?.trim()
-        ? "citation-only"
-        : "missing";
-
-  return {
-    id: fact.id,
-    text: fact.text,
-    label: fact.dataType ? `${formatDataType(fact.dataType)}: ${content}` : content,
-    evidenceLink: fact.evidenceLink,
-    descriptiveCitation: fact.descriptiveCitation,
-    sourceReferenceStatus,
-    dataType: fact.dataType,
-    formattedDataType: formatDataType(fact.dataType),
-    markers,
-  };
-}
-
-function formatIncompleteReason(reason: FactIncompleteReason): string {
-  const markers: Record<FactIncompleteReason, string> = {
-    "needs-text": "[Needs fact text]",
-    "needs-link": "[Needs evidence link or descriptive citation]",
-    "invalid-link": "[Invalid evidence link]",
-  };
-
-  return markers[reason];
-}
-
-function generateMermaid(chain: ArgumentPreviewChainItem[], argumentsView: ArgumentPreviewArgument[]): string {
-  const lines = ["flowchart TD"];
-  const mermaidId = createMermaidIds();
-
-  for (const item of chain) {
-    addMermaidNode(lines, mermaidId(item.id), item.text || item.label);
-  }
-
-  lines.push("  situation --> complication");
-  lines.push("  complication --> question");
-  lines.push("  question --> answer");
-
-  for (const item of chain) {
-    addFactNodes(lines, mermaidId, item.id, item.facts);
-  }
-
-  for (const argument of argumentsView) {
-    addMermaidNode(lines, mermaidId(argument.id), argument.text || argument.label);
-    lines.push(`  answer --> ${mermaidId(argument.id)}`);
-    addFactNodes(lines, mermaidId, argument.id, argument.facts);
-  }
-
-  return lines.join("\n");
-}
-
-function addFactNodes(lines: string[], mermaidId: (id: string) => string, destinationId: string, facts: ArgumentPreviewFact[]) {
-  facts.forEach((fact, index) => {
-    const placementId = mermaidId(`${destinationId}-fact-${index + 1}-${fact.id}`);
-    addMermaidNode(lines, placementId, fact.label);
-    lines.push(`  ${mermaidId(destinationId)} --> ${placementId}`);
-  });
-}
-
-function addMermaidNode(lines: string[], nodeId: string, label: string) {
-  lines.push(`  ${nodeId}["${escapeMermaidLabel(label)}"]`);
-}
-
-/** Mermaid keywords that end or restructure a flowchart when used as a node id. */
-const reservedMermaidIds = ["end", "graph", "flowchart", "subgraph", "direction", "style", "classDef", "class", "click", "linkStyle"];
-
-/**
- * Gives each board id one Mermaid node id. Ids keep their readable shape, which the diagram styles match,
- * but ids from a hand-written file can sanitize to the same text ("a-b" and "a_b"), so later ones get a suffix.
- */
-function createMermaidIds(): (id: string) => string {
-  const nodeIds = new Map<string, string>();
-  const used = new Set(reservedMermaidIds);
-  return (id) => {
-    let nodeId = nodeIds.get(id);
-    if (nodeId === undefined) {
-      const base = id.replace(/[^a-zA-Z0-9_]/g, "_");
-      nodeId = base;
-      for (let suffix = 2; used.has(nodeId); suffix++) nodeId = `${base}_${suffix}`;
-      used.add(nodeId);
-      nodeIds.set(id, nodeId);
-    }
-    return nodeId;
-  };
-}
-
-function escapeMermaidLabel(label: string): string {
-  // Mermaid entities keep HTML, quotes and directives inert until label rendering.
-  // Backslashes do not escape Mermaid quotes, and literal # can introduce entities.
-  // Its style preprocessor also runs on labels, so hide those keywords from it.
-  return label.replace(/["%<>&#]|style|classDef/g, (value) => `#${value.codePointAt(0)};${value.slice(1)}`);
-}
-
-function formatSupportMode(mode: SupportingArgument["mode"]): string {
-  return mode === "evidence-backed" ? "Evidence-backed" : "Reasoning / Interpretation";
-}
-
-function formatDataType(type: DataType): string {
-  const labels: Record<Exclude<DataType, "">, string> = {
-    fact: "Fact",
-    observation: "Observation",
-    example: "Example",
-    estimate: "Estimate",
-  };
-
-  return type ? labels[type] : "Unspecified";
+  projCache.set(board, { key, body, proj });
+  return proj;
 }

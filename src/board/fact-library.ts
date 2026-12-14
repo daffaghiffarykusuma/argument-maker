@@ -1,105 +1,103 @@
 import {
   factCompleteness,
   factUsageLabels,
-  isGatheredFactComplete,
-  readFactAttachments,
+  getDestFactIds,
+  indexArgs,
+  indexFacts,
+  indexUsage,
   type ArgumentBoard,
   type FactDestinationId,
   type FactIncompleteReason,
   type GatheredFact,
 } from "./argument-board";
 
-/**
- * Board-level rules for Gather Facts and Fact Attachments: what can be
- * attached where, how a fact is being used, what deleting it affects, and
- * which step to suggest next. Renderers only turn these answers into markup.
- */
-
 export type FactFilter = "all" | "unused" | "incomplete";
+export type AttachmentCandidateStatus = "attached" | "incomplete" | "available";
 
-export function filterFacts(board: ArgumentBoard, query: string, filter: FactFilter) {
-  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  return board.gatheredFacts.filter((fact) => {
-    if (filter === "unused" && factUsageLabels(board, fact.id).length > 0) return false;
-    if (filter === "incomplete" && isGatheredFactComplete(fact)) return false;
-    const text = [fact.text, fact.evidenceLink, fact.descriptiveCitation, fact.sourceTitle, fact.sourceDate, fact.quotation, fact.dataType]
+const guidanceText: Record<FactIncompleteReason, string> = {
+  "needs-text": "Add fact text.",
+  "needs-link": "Add an evidence link or descriptive citation.",
+  "invalid-link": "Use a valid http:// or https:// evidence link.",
+};
+const searchCache = new WeakMap<GatheredFact, string>();
+const haystack = (f: GatheredFact) => {
+  let t = searchCache.get(f);
+  if (t === undefined) {
+    t = [f.text, f.evidenceLink, f.descriptiveCitation, f.sourceTitle, f.sourceDate, f.quotation, f.dataType]
       .filter(Boolean)
       .join(" ")
       .toLocaleLowerCase();
-    return terms.every((term) => text.includes(term));
-  });
-}
+    searchCache.set(f, t);
+  }
+  return t;
+};
 
-export function incompleteGuidance(reason: FactIncompleteReason): string {
-  return {
-    "needs-text": "Add fact text.",
-    "needs-link": "Add an evidence link or descriptive citation.",
-    "invalid-link": "Use a valid http:// or https:// evidence link.",
-  }[reason];
+export function filterFacts(board: ArgumentBoard, query: string, filter: FactFilter): GatheredFact[] {
+  const trimmed = query.trim();
+  if (!trimmed && filter === "all") return board.gatheredFacts.slice();
+  const terms = trimmed ? trimmed.toLocaleLowerCase().split(/\s+/) : [];
+  const usage = filter === "unused" ? indexUsage(board) : undefined;
+  const completeIds = filter === "incomplete" ? indexFacts(board.gatheredFacts).completeIds : undefined;
+  return board.gatheredFacts.filter(
+    (f) => !usage?.has(f.id) && !completeIds?.has(f.id) && (!terms.length || terms.every((t) => haystack(f).includes(t))),
+  );
 }
-
-export function usedFactCount(board: ArgumentBoard): number {
-  return board.gatheredFacts.filter((fact) => factUsageLabels(board, fact.id).length > 0).length;
-}
-
-/** Whether an Evidence-backed Supporting Argument still lacks at least one complete Gathered Fact. */
+export const incompleteGuidance = (reason: FactIncompleteReason): string => guidanceText[reason];
+export const usedFactCount = (board: ArgumentBoard): number => indexUsage(board).size;
 export function destinationNeedsCompleteFact(board: ArgumentBoard, destinationId: FactDestinationId): boolean {
-  const argument = board.supportingArguments.find((item) => item.id === destinationId);
-  if (argument?.mode !== "evidence-backed") return false;
-  return !readFactAttachments(board, destinationId).attachedFacts.some(isGatheredFactComplete);
+  const pos = indexArgs(board.supportingArguments).get(destinationId);
+  const arg = pos === undefined ? undefined : board.supportingArguments[pos];
+  return arg?.mode === "evidence-backed" && !arg.factIds.some((id) => indexFacts(board.gatheredFacts).completeIds.has(id));
 }
-
-/** Where a fact sits in the library and how far a change to it reaches. */
 export function describeFact(board: ArgumentBoard, fact: GatheredFact) {
   const incomplete = factCompleteness(fact);
+  const pos = indexFacts(board.gatheredFacts).factPos.get(fact.id);
   return {
-    number: board.gatheredFacts.indexOf(fact) + 1,
+    number: (pos !== undefined && board.gatheredFacts[pos] === fact ? pos : board.gatheredFacts.indexOf(fact)) + 1,
     usage: factUsageLabels(board, fact.id),
     incomplete,
     guidance: incomplete.map(incompleteGuidance),
   };
 }
-
-export type AttachmentCandidateStatus = "attached" | "incomplete" | "available";
-
-/** Every Gathered Fact matching the picker's search, with whether it can be attached to this destination. */
 export function attachmentCandidates(board: ArgumentBoard, destinationId: FactDestinationId, query: string) {
-  const attached = new Set(readFactAttachments(board, destinationId).attachedFacts.map((fact) => fact.id));
+  const destIds = getDestFactIds(board, destinationId);
+  if (!destIds) return [];
+  const attached = new Set(destIds);
   return filterFacts(board, query, "all").map((fact) => {
-    const description = describeFact(board, fact);
-    const status: AttachmentCandidateStatus = attached.has(fact.id)
-      ? "attached"
-      : description.incomplete.length
-        ? "incomplete"
-        : "available";
-    return { fact, status, ...description };
+    const desc = describeFact(board, fact);
+    const status: AttachmentCandidateStatus = attached.has(fact.id) ? "attached" : desc.incomplete.length ? "incomplete" : "available";
+    return { fact, status, ...desc };
   });
 }
-
-/** Why a destination can or cannot take another fact, and which unfinished fact to complete. */
 export function attachmentAvailability(board: ArgumentBoard, destinationId: FactDestinationId) {
-  const { attachedFacts, attachableFacts: available } = readFactAttachments(board, destinationId);
-  const attachedIds = new Set(attachedFacts.map((fact) => fact.id));
-  const unfinished = board.gatheredFacts.find((fact) => !attachedIds.has(fact.id) && !isGatheredFactComplete(fact));
-  const allCompleteAttached = available.length === 0 && attachedFacts.some(isGatheredFactComplete);
-  let message = "Choose a gathered fact to attach it here.";
-  if (!board.gatheredFacts.length) message = "No facts gathered yet. Create a fact here to start gathering evidence.";
-  else if (available.length === 0) {
-    message = allCompleteAttached
-      ? "All complete facts are already attached here."
-      : "The gathered facts are already attached here. Complete them below or create another fact.";
-  }
-  if (unfinished)
-    message = `${allCompleteAttached ? "All complete facts are already attached here. " : ""}Finish an incomplete fact to attach it.`;
-  return { available, message, unfinished };
-}
-
-/** What deleting a fact removes, and which fact should take focus afterwards. */
-export function factDeletionImpact(board: ArgumentBoard, factId: string) {
-  const index = board.gatheredFacts.findIndex((fact) => fact.id === factId);
-  if (index < 0) return undefined;
+  const destIds = getDestFactIds(board, destinationId);
+  const { completeFacts, incompleteFacts, completeIds } = indexFacts(board.gatheredFacts);
+  const attachedIds = new Set(destIds ?? []);
+  let attachedComplete = 0;
+  for (const id of attachedIds) if (completeIds.has(id)) attachedComplete += 1;
+  const availableCount = destIds ? completeFacts.length - attachedComplete : 0;
+  const unfinished = incompleteFacts.find((f) => !attachedIds.has(f.id));
+  const allCompleteAttached = availableCount === 0 && attachedComplete > 0;
+  const message = unfinished
+    ? `${allCompleteAttached ? "All complete facts are already attached here. " : ""}Finish an incomplete fact to attach it.`
+    : !board.gatheredFacts.length
+      ? "No facts gathered yet. Create a fact here to start gathering evidence."
+      : availableCount > 0
+        ? "Choose a gathered fact to attach it here."
+        : allCompleteAttached
+          ? "All complete facts are already attached here."
+          : "The gathered facts are already attached here. Complete them below or create another fact.";
   return {
-    usage: factUsageLabels(board, factId),
-    nextFocusFactId: board.gatheredFacts[index + 1]?.id ?? board.gatheredFacts[index - 1]?.id,
+    get available() {
+      return destIds ? completeFacts.filter((f) => !attachedIds.has(f.id)) : [];
+    },
+    message,
+    unfinished,
   };
+}
+export function factDeletionImpact(board: ArgumentBoard, factId: string) {
+  const index = indexFacts(board.gatheredFacts).factPos.get(factId);
+  return index === undefined
+    ? undefined
+    : { usage: factUsageLabels(board, factId), nextFocusFactId: board.gatheredFacts[index + 1]?.id ?? board.gatheredFacts[index - 1]?.id };
 }

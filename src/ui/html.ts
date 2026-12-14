@@ -1,11 +1,15 @@
-export function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
+const domIds = new Map<string, string>();
+const htmlEntities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
-export function escapeAttr(value: string): string {
-  return escapeHtml(value).replace(/'/g, "&#39;");
-}
+export const escapeHtml = (value: string): string => value.replace(/[&<>"]/g, (ch) => htmlEntities[ch]!);
+export const escapeAttr = (value: string): string => value.replace(/[&<>"']/g, (ch) => htmlEntities[ch]!);
 
 export function safeDomId(value: string): string {
-  return Array.from(value, (character) => character.codePointAt(0)!.toString(16)).join("-");
+  let id = domIds.get(value);
+  if (id === undefined) {
+    id = Array.from(value, (ch) => ch.codePointAt(0)!.toString(16)).join("-");
+    if (domIds.size >= 4000) domIds.clear();
+    domIds.set(value, id);
+  }
+  return id;
 }

@@ -1,5 +1,5 @@
-import { factCompleteness, factUsageLabels, type ArgumentBoard, type SupportingArgument } from "./argument-board";
-import { destinationNeedsCompleteFact, incompleteGuidance } from "./fact-library";
+import { factCompleteness, indexFacts, indexUsage, memoBy, type ArgumentBoard } from "./argument-board";
+import { incompleteGuidance } from "./fact-library";
 
 export type ReviewIssueCode =
   | "missing-situation"
@@ -10,95 +10,72 @@ export type ReviewIssueCode =
   | "empty-touched-item"
   | "needs-complete-fact"
   | "incomplete-attached-fact";
-
 export type ReviewIssueTarget =
   | { kind: "scqa"; field: keyof ArgumentBoard["scqa"] }
   | { kind: "supporting-arguments" }
   | { kind: "supporting-argument"; argumentId: string }
   | { kind: "gathered-fact"; factId: string };
+export type ReviewIssue = { code: ReviewIssueCode; message: string; targetId: string; target: ReviewIssueTarget; fieldMessages?: string[] };
 
-export interface ReviewIssue {
-  code: ReviewIssueCode;
-  message: string;
-  targetId: string;
-  target: ReviewIssueTarget;
-  fieldMessages?: string[];
-}
+const listFormat = new Intl.ListFormat("en");
+const scqaChecks: ReadonlyArray<[keyof ArgumentBoard["scqa"], ReviewIssueCode, string]> = [
+  ["situation", "missing-situation", "Add what is happening."],
+  ["complication", "missing-complication", "Add what changed or makes this matter."],
+  ["question", "missing-question", "Add the question this argument must answer."],
+  ["answer", "missing-answer", "Add your main answer."],
+];
+const tailCache = new WeakMap<object, unknown>();
+
+const tailIssues = (board: ArgumentBoard): ReviewIssue[] =>
+  memoBy(tailCache, [board.gatheredFacts, board.supportingArguments, board.scqa.situation.factIds, board.scqa.complication.factIds], () => {
+    const out: ReviewIssue[] = [];
+    const { completeIds, incompleteFacts } = indexFacts(board.gatheredFacts);
+    let hasReason = false;
+    for (const arg of board.supportingArguments) {
+      const target: ReviewIssueTarget = { kind: "supporting-argument", argumentId: arg.id };
+      if (arg.text.trim()) {
+        hasReason = true;
+        if (arg.mode === "evidence-backed" && !arg.factIds.some((id) => completeIds.has(id)))
+          out.push({
+            code: "needs-complete-fact",
+            message: "Attach at least one complete fact to this evidence-backed reason.",
+            targetId: arg.id,
+            target,
+          });
+      } else if (arg.touched) {
+        out.push({ code: "empty-touched-item", message: "Remove this item or add content.", targetId: arg.id, target });
+      }
+    }
+    if (!hasReason)
+      out.unshift({
+        code: "missing-supporting-argument",
+        message: "Add at least one reason someone should believe the answer.",
+        targetId: "supporting-arguments",
+        target: { kind: "supporting-arguments" },
+      });
+    if (incompleteFacts.length) {
+      const usage = indexUsage(board);
+      for (const fact of incompleteFacts) {
+        const labels = usage.get(fact.id);
+        if (!labels?.length) continue;
+        out.push({
+          code: "incomplete-attached-fact",
+          message: `Complete this fact; it is used in ${listFormat.format(labels)}.`,
+          targetId: fact.id,
+          target: { kind: "gathered-fact", factId: fact.id },
+          fieldMessages: factCompleteness(fact).map(incompleteGuidance),
+        });
+      }
+    }
+    return out;
+  });
 
 export function reviewBoard(board: ArgumentBoard): ReviewIssue[] {
   const issues: ReviewIssue[] = [];
-
-  addMissingScqaIssue(issues, board, "situation", "missing-situation", "Add what is happening.");
-  addMissingScqaIssue(issues, board, "complication", "missing-complication", "Add what changed or makes this matter.");
-  addMissingScqaIssue(issues, board, "question", "missing-question", "Add the question this argument must answer.");
-  addMissingScqaIssue(issues, board, "answer", "missing-answer", "Add your main answer.");
-
-  if (!board.supportingArguments.some((argument) => hasText(argument.text))) {
-    issues.push({
-      code: "missing-supporting-argument",
-      message: "Add at least one reason someone should believe the answer.",
-      targetId: "supporting-arguments",
-      target: { kind: "supporting-arguments" },
-    });
+  for (const [field, code, message] of scqaChecks) {
+    const slot = board.scqa[field];
+    if (!slot.text.trim()) issues.push({ code, message, targetId: slot.id, target: { kind: "scqa", field } });
   }
-
-  for (const argument of board.supportingArguments) {
-    addTouchedEmptyIssue(issues, argument);
-
-    if (hasText(argument.text) && destinationNeedsCompleteFact(board, argument.id)) {
-      issues.push({
-        code: "needs-complete-fact",
-        message: "Attach at least one complete fact to this evidence-backed reason.",
-        targetId: argument.id,
-        target: { kind: "supporting-argument", argumentId: argument.id },
-      });
-    }
-  }
-
-  for (const fact of board.gatheredFacts) {
-    const usageLabels = factUsageLabels(board, fact.id);
-    const incompleteReasons = factCompleteness(fact);
-
-    if (usageLabels.length === 0 || incompleteReasons.length === 0) {
-      continue;
-    }
-
-    issues.push({
-      code: "incomplete-attached-fact",
-      message: `Complete this fact; it is used in ${new Intl.ListFormat("en").format(usageLabels)}.`,
-      targetId: fact.id,
-      target: { kind: "gathered-fact", factId: fact.id },
-      fieldMessages: incompleteReasons.map(incompleteGuidance),
-    });
-  }
-
-  return issues;
-}
-
-function addMissingScqaIssue(
-  issues: ReviewIssue[],
-  board: ArgumentBoard,
-  field: keyof ArgumentBoard["scqa"],
-  code: ReviewIssueCode,
-  message: string,
-) {
-  const slot = board.scqa[field];
-  if (!hasText(slot.text)) {
-    issues.push({ code, message, targetId: slot.id, target: { kind: "scqa", field } });
-  }
-}
-
-function addTouchedEmptyIssue(issues: ReviewIssue[], item: SupportingArgument) {
-  if (item.touched && !hasText(item.text)) {
-    issues.push({
-      code: "empty-touched-item",
-      message: "Remove this item or add content.",
-      targetId: item.id,
-      target: { kind: "supporting-argument", argumentId: item.id },
-    });
-  }
-}
-
-function hasText(value: string): boolean {
-  return value.trim().length > 0;
+  const tail = tailIssues(board);
+  return issues.length ? issues.concat(tail) : tail.slice();
 }

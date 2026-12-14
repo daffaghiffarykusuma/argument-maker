@@ -3,190 +3,148 @@ import { createArgumentBoardSession, type ArgumentBoardSession } from "./argumen
 import { parseExportFile } from "./export-file-contract";
 
 export const localDraftKey = "argument-maker.local-draft.v1";
-/** Present when the author turned saving off, so a new visit respects that choice. */
 export const localDraftOptOutKey = "argument-maker.local-draft.off";
-type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-
-interface LocalDraftOptions {
-  storage: DraftStorage;
+type LocalDraftOptions = {
+  storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   initialSession?: ArgumentBoardSession;
   onChange?: () => void;
-  schedule?: (callback: () => void, delay: number) => () => void;
-}
+  schedule?: (cb: () => void, delay: number) => () => void;
+};
+const msgs = {
+  temp: "Not saving. Download your board to keep it.",
+  ready: "Saves as you write. Stays in this browser only.",
+  conflict: "Draft changed in another tab. Choose which board to keep saving.",
+  unreadable: "No readable draft found. Download this board or keep saving it.",
+};
 
-const temporaryStatus = "Not saving. Download your board to keep it.";
-const readyStatus = "Saves as you write. Stays in this browser only.";
-const conflictStatus = "Draft changed in another tab. Choose which board to keep saving.";
-const unreadableStatus = "No readable draft found. Download this board or keep saving it.";
-
-/**
- * Owns recovery and saving; the session remains the owner of board edits and history.
- * Saving is on by default so a refresh or closed tab never loses work. It stays off
- * when the author opted out, when storage is unavailable, and when an unreadable draft
- * would be overwritten.
- */
 export function createLocalDraft({ storage, initialSession, onChange = () => {}, schedule = scheduleTimeout }: LocalDraftOptions) {
   let enabled = false;
   let conflict = false;
   let persisted: string | null = null;
   let savedBoard: ArgumentBoard | undefined;
   let cancelSave: (() => void) | undefined;
-  let status = temporaryStatus;
+  let status = msgs.temp;
 
-  // An explicitly supplied session must not restore or overwrite a stored draft.
   if (!initialSession) {
     try {
       persisted = storage.getItem(localDraftKey);
       if (persisted) {
-        const result = parseExportFile(persisted);
-        if (result.ok) {
-          savedBoard = result.board;
+        const res = parseExportFile(persisted);
+        if (res.ok) {
+          savedBoard = res.board;
           enabled = true;
           status = "Local draft restored.";
-        } else {
-          status = "Saved draft could not be read. Download this board before enabling autosave.";
-        }
+        } else status = "Saved draft could not be read. Download this board before enabling autosave.";
       } else if (storage.getItem(localDraftOptOutKey) === null) {
         enabled = true;
-        status = readyStatus;
+        status = msgs.ready;
       }
     } catch {
       status = "Browser storage unavailable. Download your board to keep it.";
     }
   }
   const session = initialSession ?? createArgumentBoardSession(savedBoard);
-
-  function cancelPendingSave() {
+  const cancelPending = () => {
     cancelSave?.();
     cancelSave = undefined;
-  }
-
-  function pause(message = conflictStatus) {
-    cancelPendingSave();
+  };
+  const emit = (nextStatus: string, ok = true) => {
+    status = nextStatus;
+    onChange();
+    return ok;
+  };
+  const pause = (msg = msgs.conflict) => {
+    cancelPending();
     conflict = true;
     savedBoard = undefined;
-    status = message;
-    onChange();
-  }
-
+    return emit(msg, false);
+  };
+  const commitSaved = (
+    nextContents: string | null,
+    nextBoard: ArgumentBoard | undefined,
+    nextEnabled: boolean,
+    msg: string,
+    writeOptOut?: boolean,
+  ) => {
+    persisted = nextContents;
+    savedBoard = nextBoard;
+    enabled = nextEnabled;
+    conflict = false;
+    if (writeOptOut) {
+      try {
+        if (nextEnabled) storage.removeItem(localDraftOptOutKey);
+        else storage.setItem(localDraftOptOutKey, "true");
+      } catch {}
+    }
+    return emit(msg);
+  };
   function flush(): boolean {
-    cancelPendingSave();
+    cancelPending();
     if (!enabled || conflict) return false;
-    // An untouched board is not worth a draft, and writing one would claim the slot another tab may be using.
     if (persisted === null && !session.hasTouchedContent()) return true;
     try {
-      // Storage events may arrive late. Check again before trusting or replacing the draft.
-      if (storage.getItem(localDraftKey) !== persisted) {
-        pause();
-        return false;
-      }
+      if (storage.getItem(localDraftKey) !== persisted) return pause();
       const board = session.snapshot().board;
-      if (savedBoard === board) {
-        if (status === "Saving locally...") {
-          status = "Saved in this browser.";
-          onChange();
-        }
-        return true;
-      }
+      if (savedBoard === board) return status === "Saving locally..." ? emit("Saved in this browser.") : true;
       const contents = JSON.stringify(board);
       storage.setItem(localDraftKey, contents);
-      persisted = contents;
-      savedBoard = board;
-      status = "Saved in this browser.";
+      return commitSaved(contents, board, true, "Saved in this browser.");
     } catch {
-      status = "Draft could not be saved. Download your board to keep it.";
-      onChange();
-      return false;
+      return emit("Draft could not be saved. Download your board to keep it.", false);
     }
-    onChange();
-    return true;
-  }
-
-  /** The opt-out is a preference, not board content; failing to record it never blocks the change itself. */
-  function rememberChoice(next: boolean) {
-    try {
-      if (next) storage.removeItem(localDraftOptOutKey);
-      else storage.setItem(localDraftOptOutKey, "true");
-    } catch {}
   }
 
   return {
     session,
-    snapshot() {
-      return {
-        enabled,
-        conflict,
-        status,
-        hasUnsavedChanges: session.hasTouchedContent() && (!enabled || conflict || savedBoard !== session.snapshot().board),
-      };
-    },
+    snapshot: () => ({
+      enabled,
+      conflict,
+      status,
+      hasUnsavedChanges: session.hasTouchedContent() && (!enabled || conflict || savedBoard !== session.snapshot().board),
+    }),
     scheduleSave() {
-      cancelPendingSave();
-      if (!enabled || conflict || savedBoard === session.snapshot().board) return;
-      status = "Saving locally...";
+      cancelPending();
+      if (!enabled || conflict) return;
+      if (savedBoard === session.snapshot().board) {
+        if (status === "Saving locally...") emit("Saved in this browser.");
+        return;
+      }
       cancelSave = schedule(flush, 250);
-      onChange();
+      emit("Saving locally...");
     },
     flush,
     setEnabled(next: boolean): boolean {
-      cancelPendingSave();
+      cancelPending();
       try {
         const board = session.snapshot().board;
         const contents = next ? JSON.stringify(board) : null;
-        // Enabling also represents the explicit choice to keep this board after a conflict.
         if (contents !== null) storage.setItem(localDraftKey, contents);
         else storage.removeItem(localDraftKey);
-        persisted = contents;
-        savedBoard = next ? board : undefined;
-        enabled = next;
-        conflict = false;
-        status = next ? "Saved in this browser." : temporaryStatus;
-        rememberChoice(next);
+        return commitSaved(contents, next ? board : undefined, next, next ? "Saved in this browser." : msgs.temp, true);
       } catch {
-        status = "Draft could not be saved or removed. Download your board to keep it.";
-        onChange();
-        return false;
+        return emit("Draft could not be saved or removed. Download your board to keep it.", false);
       }
-      onChange();
-      return true;
     },
-    storageChanged(key: string | null) {
-      // A tab with nothing of its own yet has nothing to protect; its first save still checks for the other draft.
-      if (persisted === null && !session.hasTouchedContent()) return;
-      if (enabled && (key === localDraftKey || key === null)) pause();
+    storageChanged: (key: string | null) => {
+      if ((persisted !== null || session.hasTouchedContent()) && enabled && (key === localDraftKey || key === null)) pause();
     },
     async loadOther(confirmReplacement: () => boolean | Promise<boolean>): Promise<boolean> {
-      cancelPendingSave();
+      cancelPending();
       let contents: string | null;
       try {
         contents = storage.getItem(localDraftKey);
       } catch {
-        pause(unreadableStatus);
-        return false;
+        return pause(msgs.unreadable);
       }
-      if (!contents) {
-        pause(unreadableStatus);
-        return false;
-      }
+      if (!contents) return pause(msgs.unreadable);
       const result = await session.importFile(contents, confirmReplacement);
-      if (!result?.ok) {
-        pause(result ? unreadableStatus : conflictStatus);
-        return false;
-      }
-      persisted = contents;
-      savedBoard = session.snapshot().board;
-      enabled = true;
-      conflict = false;
-      status = "Local draft restored.";
-      onChange();
-      return true;
+      if (!result?.ok) return pause(result ? msgs.unreadable : msgs.conflict);
+      return commitSaved(contents, session.snapshot().board, true, "Local draft restored.", true);
     },
   };
 }
-
-function scheduleTimeout(callback: () => void, delay: number) {
-  const timer = setTimeout(callback, delay);
+const scheduleTimeout = (cb: () => void, delay: number) => {
+  const timer = setTimeout(cb, delay);
   return () => clearTimeout(timer);
-}
-
+};
 export type LocalDraft = ReturnType<typeof createLocalDraft>;
