@@ -30,6 +30,7 @@ export function createArgumentPreview(root: HTMLDivElement, renderDiagram: Diagr
     if (!boxEl || !svg || boxEl.hidden || !width || !height) return;
     const maxH = Number.parseFloat(getComputedStyle(boxEl).maxHeight) || boxEl.clientHeight;
     const scale = Math.max(Math.min(1, (boxEl.clientWidth - 32) / width, (maxH - 32) / height), boxEl.clientWidth < 640 ? 0.7 : 0) * zoom;
+    svg.style.maxWidth = "none";
     svg.style.width = `${Math.max(1, width * scale)}px`;
     svg.style.height = `${Math.max(1, height * scale)}px`;
     const output = root.querySelector(".zoom-status");
@@ -63,6 +64,11 @@ export function createArgumentPreview(root: HTMLDivElement, renderDiagram: Diagr
         const svg = await request(source).svg;
         if (gen !== generation || disposed) return;
         el.innerHTML = svg;
+        const renderedSvg = el.querySelector("svg");
+        if (renderedSvg) {
+          renderedSvg.setAttribute("aria-hidden", "true");
+          renderedSvg.removeAttribute("role");
+        }
         sizeDiagram();
         el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
       } catch {

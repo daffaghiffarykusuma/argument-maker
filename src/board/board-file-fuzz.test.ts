@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { ArgumentBoard } from "./argument-board";
 import { createExportFile, parseExportFile } from "./export-file-contract";
 import { createLocalDraft, localDraftKey } from "./local-draft";

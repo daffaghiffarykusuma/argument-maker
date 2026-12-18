@@ -56,7 +56,7 @@ export async function verifyPreviewSecurity(browser: Browser, url: string) {
           assert.equal(await svg.locator(".node").count(), 7, "all expected nodes render without injected statements");
           assert.equal(await svg.locator("img, image, iframe, script, a").count(), 0, "labels cannot introduce active markup");
           if (text === cases.at(-1) || text === "style:x%" || text === "classDef:x%") {
-            const labelText = await svg.locator(".node .label").first().textContent();
+            const labelText = await svg.locator(".node").first().textContent();
             assert.equal(labelText, text, "ordinary punctuation and Unicode stay readable");
           }
           if (text === cases.at(-1)) {

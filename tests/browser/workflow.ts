@@ -283,7 +283,9 @@ export async function verifyWorkflow(browser: Browser, appUrl: string) {
       await page.keyboard.press("End");
       expect(await page.evaluate(() => document.activeElement?.id)).toBe("stage-tab-preview");
       await page.locator(".mermaid-diagram svg").waitFor();
-      expect(await page.locator(".mermaid-diagram svg").evaluate((svg) => svg.getBoundingClientRect().height <= 500)).toBe(true);
+      expect(
+        await page.locator(".mermaid-diagram svg").evaluate((svg) => svg.getBoundingClientRect().height <= svg.parentElement!.clientHeight),
+      ).toBe(true);
       await page.getByRole("button", { name: "Zoom in", exact: true }).click();
       expect(await page.locator(".zoom-status").innerText()).toContain("125%");
       await page.getByRole("button", { name: "Fit to view" }).click();

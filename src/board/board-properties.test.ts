@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { applyArgumentBoardCommand, isGatheredFactComplete, type ArgumentBoard } from "./argument-board";
 import { createArgumentBoardSession } from "./argument-board-session";
 import { createExportFile, parseExportFile } from "./export-file-contract";
